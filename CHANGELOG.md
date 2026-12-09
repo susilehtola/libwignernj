@@ -60,6 +60,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identifier is retained in `CITATION.cff` and in the README BibTeX
   entry as a secondary pointer to the preprint version.  A `Paper` URL
   is added to `[project.urls]` in `pyproject.toml`.
+- **Author contact address made consistent across the metadata files.**
+  `CITATION.cff` gave `susilehtola@gmail.com` while `pyproject.toml`
+  gave `susi.lehtola@gmail.com`; both now use the dotted form.  The two
+  spellings deliver to the same mailbox, so this is a consistency fix
+  rather than a corrected address.
+
+### Added
+- **Author ORCID exposed in the Python package metadata.**  An `ORCID`
+  entry pointing at <https://orcid.org/0000-0001-6296-8103> is added to
+  `[project.urls]` in `pyproject.toml`, so PyPI renders it as a sidebar
+  link alongside `Paper`, `Repository` and the rest.  PEP 621's
+  `authors` table accepts only `name` and `email`, so there is no
+  author-level ORCID field to use; `CITATION.cff` remains the canonical
+  home for the identifier, carrying it on both the software entry and
+  the `preferred-citation`.
 
 ## [0.8.0] – 2026-06-29
 
