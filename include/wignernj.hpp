@@ -38,6 +38,7 @@
 
 #include "wignernj.h"
 #include <stdexcept>
+#include <climits>
 #include <cmath>
 #include <complex>
 #include <string>
@@ -173,9 +174,12 @@ real_ylm_in_complex_ylm<long double>(int l, std::complex<long double> *C_out)
 template<typename T = double>
 inline std::vector<std::complex<T>> real_ylm_in_complex_ylm(int l)
 {
-    if (l < 0)
-        throw std::invalid_argument("wignernj::real_ylm_in_complex_ylm: l must be >= 0");
+    if (l < 0 || l > (INT_MAX - 1) / 2)
+        throw std::invalid_argument(
+            "wignernj::real_ylm_in_complex_ylm: l out of valid range");
     const std::size_t dim = static_cast<std::size_t>(2 * l + 1);
+    if (dim > static_cast<std::size_t>(-1) / sizeof(std::complex<T>) / dim)
+        throw std::bad_alloc();
     std::vector<std::complex<T>> C(dim * dim);
     real_ylm_in_complex_ylm<T>(l, C.data());
     return C;
@@ -187,11 +191,19 @@ namespace detail {
 
 inline int to_two_j(double v, const char *name)
 {
-    int tv = static_cast<int>(2.0 * v + (v >= 0 ? 0.5 : -0.5));
-    if (std::abs(2.0 * v - tv) > 1e-9)
+    if (!std::isfinite(v))
+        throw std::invalid_argument(
+            std::string("wigner: ") + name + " must be finite");
+    double scaled = 2.0 * v;
+    double rounded = std::floor(scaled + 0.5);
+    if (std::abs(scaled - rounded) > 1e-9)
         throw std::invalid_argument(
             std::string("wigner: ") + name + " is not a half-integer");
-    return tv;
+    if (rounded < static_cast<double>(INT_MIN) ||
+        rounded > static_cast<double>(INT_MAX))
+        throw std::invalid_argument(
+            std::string("wigner: ") + name + " is out of int range");
+    return static_cast<int>(rounded);
 }
 
 } // namespace detail

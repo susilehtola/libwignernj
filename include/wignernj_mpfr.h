@@ -32,6 +32,10 @@
 #include <mpfr.h>
 #include "wignernj.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Wigner 3j */
 void wigner3j_mpfr(mpfr_t rop,
                    int tj1, int tj2, int tj3,
@@ -97,5 +101,9 @@ void wignernj_real_ylm_in_complex_ylm_mpfr(int l,
                                      mpfr_t *C_re,
                                      mpfr_t *C_im,
                                      mpfr_rnd_t rnd);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* WIGNERNJ_MPFR_H */

@@ -129,6 +129,12 @@ program test_wigner_fortran
   val = wfanox(1.0d0,1.0d0,1.0d0, 1.0d0,1.0d0,1.0d0, 1.0d0,1.0d0,3.0d0)
   call check_abs(val, 0.0d0, 1.0d-15, 'wfanox triangle zero', npass, nfail)
 
+  ! Out-of-range real wrapper argument (> 2^30) and half-integer Gaunt → 0
+  val = w3j(1.0d20, 1.0d20, 0.0d0, 0.0d0, 0.0d0, 0.0d0)
+  call check_abs(val, 0.0d0, 1.0d-15, 'w3j huge arg safe zero', npass, nfail)
+  val = wgaunt(0.5d0, 0.5d0, 0.5d0, -0.5d0, 0.0d0, 0.0d0)
+  call check_abs(val, 0.0d0, 1.0d-15, 'wgaunt half-integer zero', npass, nfail)
+
   ! ── Real <-> complex Y_lm basis-overlap matrix ─────────────────────────────
   block
     complex(c_double_complex) :: C(3, 3)

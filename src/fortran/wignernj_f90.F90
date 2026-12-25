@@ -430,6 +430,11 @@ contains
     real(c_double), intent(in) :: v
     logical :: ok
     integer(c_int) :: tv
+    ! Guard against NaN, Inf, and values that would overflow c_int in nint(2*v).
+    if (.not. (abs(v) <= 1.0e8_c_double)) then
+      ok = .false.
+      return
+    end if
     tv = nint(2.0_c_double * v)
     ok = abs(2.0_c_double * v - tv) <= 1.0e-9_c_double
   end function is_half_int
@@ -558,6 +563,10 @@ contains
     real(c_float128), intent(in) :: v
     logical :: ok
     integer(c_int) :: tv
+    if (.not. (abs(v) <= 1.0e8_c_float128)) then
+      ok = .false.
+      return
+    end if
     tv = nint(2.0_c_float128 * v)
     ok = abs(2.0_c_float128 * v - tv) <= 1.0e-30_c_float128
   end function is_half_int_q

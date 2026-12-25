@@ -22,7 +22,7 @@ sources = [
     "src/real_ylm_in_complex_ylm.c",
 ]
 
-# MSVC has no -std=c99 / -O2 spelling and bundles libm into the
+# MSVC has no -std=c99 / -O3 spelling and bundles libm into the
 # default C runtime; the GCC/Clang flags would either be passed
 # silently as cl warnings or, in the libm case, produce a hard
 # linker error (LNK1181: cannot open input file 'm.lib').
@@ -30,7 +30,7 @@ if sys.platform == "win32":
     extra_compile_args = ["/O2"]
     libraries = []
 else:
-    extra_compile_args = ["-O2", "-std=c99"]
+    extra_compile_args = ["-O3", "-std=c99"]
     libraries = ["m"]
 
 ext = Extension(
