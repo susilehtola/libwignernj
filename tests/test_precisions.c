@@ -6,6 +6,7 @@
 #include "run_tests.h"
 #include "../include/wignernj.h"
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 
 int main(void)
@@ -241,6 +242,65 @@ int main(void)
         TEST_NEAR((double)vf, vd, 1e-6);
         TEST_NEAR((double)vl, vd, 2.0 * DBL_EPSILON);
     }
+
+    /* ── Regressions for ceiling-range factorials & selection rules ──── */
+
+    /* 1. 3j with 2j + 1 = 20017 in (PRIME_SIEVE_LIMIT, MAX_FACTORIAL_ARG]:
+     *    previously read past g_pi_table and returned +inf. */
+    TEST_NEAR(wigner3j(20016, 20016, 0, 0, 0, 0),
+              1.0 / sqrt(20017.0), 4.0 * DBL_EPSILON);
+
+    /* 2. 6j & racah_w at j = 5005 (2j = 10010, s_min = 15015 <= 20019):
+     *    {5005, 5005, 0; 5005, 5005, 5005} = (-1)^(2*5005+5005) / 10011. */
+    TEST_NEAR(wigner6j(10010, 10010, 0, 10010, 10010, 10010),
+              -1.0 / 10011.0, 4.0 * DBL_EPSILON);
+    TEST_NEAR(racah_w(10010, 10010, 10010, 10010, 0, 10010),
+              -1.0 / 10011.0, 4.0 * DBL_EPSILON);
+
+    /*    Equal-j 6j up to the documented ceiling j = 6673.  The Racah sum
+     *    reaches (4j + 1)!, beyond the prime table from j = 5003, where the
+     *    old Pass 1 aborted.  References from exact rational arithmetic. */
+    TEST_NEAR(wigner6j(10006, 10006, 10006, 10006, 10006, 10006),
+              1.0190643133667606e-06, 4.0 * DBL_EPSILON);
+    TEST_NEAR(wigner6j(10010, 10010, 10010, 10010, 10010, 10010),
+              9.741946500620142e-08, 4.0 * DBL_EPSILON);
+    TEST_NEAR(wigner6j(13346, 13346, 13346, 13346, 13346, 13346),
+              8.060350390439128e-07, 4.0 * DBL_EPSILON);
+
+    /* 3. Complex Gaunt with 2l + 1 = 20017 > PRIME_SIEVE_LIMIT:
+     *    G(10008, 0; 10008, 0; 0, 0) = 1 / sqrt(4 * pi). */
+    TEST_NEAR(gaunt(20016, 0, 20016, 0, 0, 0),
+              1.0 / sqrt(4.0 * 3.14159265358979323846), 4.0 * DBL_EPSILON);
+
+    /* 4. Complex Gaunt must reject half-integer orbital momenta (odd 2*l or
+     *    odd 2*m), matching gaunt_real. */
+    TEST_ASSERT(gaunt_f(1, 1, 1, -1, 0, 0) == 0.0f);
+    TEST_ASSERT(gaunt  (1, 1, 1, -1, 0, 0) == 0.0);
+    TEST_ASSERT(gaunt_l(1, 1, 1, -1, 0, 0) == 0.0L);
+    TEST_ASSERT(gaunt  (2, 1, 2, -1, 4, 0) == 0.0);
+
+    /* 5. Clebsch-Gordan at ceiling 2J = 20018 (2J + 1 = 20019 > PRIME_SIEVE_LIMIT,
+     *    triangle denominator (20019)! <= MAX_FACTORIAL_ARG):
+     *    <10009, 10009; 0, 0 | 10009, 10009> = 1.0. */
+    TEST_NEAR(clebsch_gordan(20018, 20018, 0, 0, 20018, 20018),
+              1.0, 4.0 * DBL_EPSILON);
+
+    /* 6. Selection-rule 64-bit overflow safety on INT_MIN / INT_MAX and no
+     *    signed -0.0 return from racah_w when the underlying 6j is zero. */
+    TEST_ASSERT(wigner3j(INT_MIN, 2, 2, 0, 0, 0) == 0.0);
+    TEST_ASSERT(wigner3j(2, 2, 2, INT_MIN, 0, 0) == 0.0);
+    TEST_ASSERT(wigner3j(INT_MAX, INT_MAX, 1, 0, 0, 0) == 0.0);
+    TEST_ASSERT(wigner6j(INT_MIN, 2, 2, 2, 2, 2) == 0.0);
+    TEST_ASSERT(wigner6j(INT_MAX, INT_MAX, 1, 2, 2, 2) == 0.0);
+    TEST_ASSERT(wigner9j(INT_MIN, 2, 2, 2, 2, 2, 2, 2, 2) == 0.0);
+    TEST_ASSERT(clebsch_gordan(2, INT_MIN, 2, 0, 2, 0) == 0.0);
+    TEST_ASSERT(racah_w(INT_MIN, 2, 2, 2, 2, 2) == 0.0);
+    TEST_ASSERT(fano_x(INT_MIN, 2, 2, 2, 2, 2, 2, 2, 2) == 0.0);
+    TEST_ASSERT(gaunt(INT_MIN, 0, 2, 0, 2, 0) == 0.0);
+    TEST_ASSERT(gaunt_real(INT_MIN, 0, 2, 0, 2, 0) == 0.0);
+    TEST_ASSERT(!signbit(racah_w(2, 2, 2, 2, 5, 2)));
+    TEST_ASSERT(!signbit(racah_w_f(2, 2, 2, 2, 5, 2)));
+    TEST_ASSERT(!signbit(racah_w_l(2, 2, 2, 2, 5, 2)));
 
     SUMMARY();
 }

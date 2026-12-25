@@ -118,6 +118,29 @@ int main(void)
            g_n_alloc);
     TEST_ASSERT(g_n_alloc == 0);
 
+    /* Regression 1: exact per-symbol warmup for 9j (wignernj_warmup_to(N)
+     * previously reserved N while wigner9j_exact reserved N + 5, triggering
+     * reallocs on the very call it warmed up for). */
+    wignernj_thread_cleanup();
+    wignernj_warmup_to(wigner9j_max_factorial(20,20,20, 20,20,20, 20,20,20));
+    g_n_alloc = 0;
+    g_counting = 1;
+    (void)wigner9j(20,20,20, 20,20,20, 20,20,20);
+    g_counting = 0;
+    TEST_ASSERT(g_n_alloc == 0);
+
+    /* Regression 2: wignernj_warmup_to(0) warms up all the way to
+     * MAX_FACTORIAL_ARG (previously read past g_pi_table[PRIME_SIEVE_LIMIT]
+     * and crashed with SIGFPE on LTO static builds). */
+    wignernj_thread_cleanup();
+    wignernj_warmup_to(0);
+    g_n_alloc = 0;
+    g_counting = 1;
+    (void)wigner3j(20016, 20016, 0, 0, 0, 0);
+    (void)wigner6j(10010, 10010, 0, 10010, 10010, 10010);
+    g_counting = 0;
+    TEST_ASSERT(g_n_alloc == 0);
+
     /* wignernj_thread_cleanup() must drop both the scratch and the
      * factorial cache, so a subsequent symbol evaluation re-enters
      * the lazy-init path and allocates again. */

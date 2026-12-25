@@ -17,13 +17,16 @@
 #include "primes.h"
 #include "scratch.h"
 #include "wignernj.h"
-#include <stdlib.h>
+#include <stdint.h>
 
 static int triangle_ok(int ta, int tb, int tc)
 {
-    if ((ta + tb + tc) & 1) return 0;
-    if (tc < abs(ta - tb)) return 0;
-    if (tc > ta + tb)      return 0;
+    int64_t a = ta, b = tb, c = tc;
+    int64_t diff;
+    if (a < 0 || b < 0 || c < 0) return 0;
+    if ((a + b + c) & 1) return 0;
+    diff = (a >= b) ? (a - b) : (b - a);
+    if (c < diff || c > a + b) return 0;
     return 1;
 }
 
@@ -82,15 +85,12 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
                     int tj4, int tj5, int tj6,
                     wignernj_exact_t *out)
 {
-    int s, s_min, s_max, pi;
+    int s, s_min, s_max;
     wignernj_scratch_t *scratch;
     bigint_ws_t *ws;
-    pfrac_t  *outer, *term;
-    int      *lcm_exp;
+    pfrac_t  *outer, *term0;
     bigint_t *sum_pos, *sum_neg, *scaled;
     size_t mw;
-    int lcm_max_idx;
-    int n_terms;
 
     wignernj_exact_reset(out);
 
@@ -98,36 +98,38 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
         out->is_zero = 1;
         return;
     }
+    if (tj1 > 2 * MAX_FACTORIAL_ARG || tj2 > 2 * MAX_FACTORIAL_ARG ||
+        tj3 > 2 * MAX_FACTORIAL_ARG || tj4 > 2 * MAX_FACTORIAL_ARG ||
+        tj5 > 2 * MAX_FACTORIAL_ARG || tj6 > 2 * MAX_FACTORIAL_ARG)
+        pfrac_check_factorial_limit(MAX_FACTORIAL_ARG + 1);
 
     bounds_6j(tj1, tj2, tj3, tj4, tj5, tj6, &s_min, &s_max);
     if (s_min > s_max) { out->is_zero = 1; return; }
 
     out->sign = 1; /* phase is carried by (-1)^s in the sum */
 
-    /* Largest factorial argument: max β_u + 1 (the (s+1)! numerator).  Use a
-     * safe upper bound on N for sizing the workspace and bigints. */
-    mw = bigint_words_for_factorial(
-            (tj1 + tj2 + tj3 + tj4 + tj5 + tj6) / 2 + 5);
+    /* Every Racah 6j term
+     *   T_s = (s+1)! / [(s-a1)!(s-a2)!(s-a3)!(s-a4)!(b1-s)!(b2-s)!(b3-s)!]
+     * is an exact positive integer: sum(a_i) == 2*sum(j) == sum(b_u), so the
+     * seven non-negative denominator factorial arguments sum identically to s,
+     * making T_s = (s+1) * multinomial(s; ...).  Therefore LCM == 1 identically
+     * -- no Pass-1 LCM sweep is needed at all!  We factor only the single seed
+     * T_{s_min} (whose largest factorial argument is s_min + 1, matching the
+     * outer triangle-Delta denominator ceiling) and advance s = s_min .. s_max
+     * via the fused integer recurrence bigint_mul_div_u64_exact. */
+    mw = bigint_words_for_factorial(s_min + 5);
 
-    /* Acquire the thread's cached scratch and bring every buffer up to
-     * the size required by the current call. */
     scratch  = wignernj_scratch_acquire();
     ws       = &scratch->ws;
     outer    = &scratch->pfracs[0];
-    lcm_exp  =  scratch->lcm_exp[0];
+    term0    = &scratch->pfracs[1];
     sum_pos  = &scratch->bigints[0];
     sum_neg  = &scratch->bigints[1];
     scaled   = &scratch->bigints[2];
 
     bigint_ws_reserve(ws, mw);
     pfrac_zero(outer);
-    wignernj_scratch_lcm_clear(scratch, 0);
-    bigint_set_zero(sum_pos);
-    bigint_set_zero(sum_neg);
-    bigint_set_zero(scaled);
-    bigint_reserve(sum_pos, mw);
-    bigint_reserve(sum_neg, mw);
-    bigint_reserve(scaled,  mw);
+    pfrac_zero(term0);
 
     /* Outer sqrt = product of 4 Delta triangle coefficients */
     add_delta_sqrt(outer, tj1, tj2, tj3);
@@ -135,97 +137,71 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
     add_delta_sqrt(outer, tj4, tj2, tj6);
     add_delta_sqrt(outer, tj4, tj5, tj3);
 
-    /* ── Pass 1: build each term pfrac once into the cache, find LCM ── */
-    n_terms = s_max - s_min + 1;
-    wignernj_scratch_terms_reserve(scratch, n_terms);
-    lcm_max_idx = 0;
-    for (s = s_min; s <= s_max; s++) {
-        /* Denominator factorials of term s:
-         * (s-j1-j2-j3)! (s-j1-j5-j6)! (s-j4-j2-j6)! (s-j4-j5-j3)!
-         * (j1+j2+j4+j5-s)! (j2+j3+j5+j6-s)! (j1+j3+j4+j6-s)!
-         * Numerator factorial: (s+1)!
-         */
-        term = &scratch->terms[s - s_min];
-        pfrac_zero(term);
-        pfrac_div_factorial(term, s - (tj1 + tj2 + tj3) / 2);
-        pfrac_div_factorial(term, s - (tj1 + tj5 + tj6) / 2);
-        pfrac_div_factorial(term, s - (tj4 + tj2 + tj6) / 2);
-        pfrac_div_factorial(term, s - (tj4 + tj5 + tj3) / 2);
-        pfrac_div_factorial(term, (tj1 + tj2 + tj4 + tj5) / 2 - s);
-        pfrac_div_factorial(term, (tj2 + tj3 + tj5 + tj6) / 2 - s);
-        pfrac_div_factorial(term, (tj1 + tj3 + tj4 + tj6) / 2 - s);
-        pfrac_mul_factorial(term, s + 1);
-
-        /* term.exp[pi] is the net exponent; for LCM we want -min(term.exp[pi]) */
-        for (pi = 0; pi < term->max_idx; pi++) {
-            int neg = -term->exp[pi]; /* positive = denominator contribution */
-            if (neg > lcm_exp[pi]) lcm_exp[pi] = neg;
-        }
-        if (term->max_idx > lcm_max_idx) lcm_max_idx = term->max_idx;
-    }
-    wignernj_scratch_lcm_dirty(scratch, 0, lcm_max_idx);
-
-    /* ── Pass 2: incremental walk of LCM-scaled term values ──
+    /* Seed term T_{s_min}.  Every prime exponent in term0 is >= 0.
      *
-     * The 6j Racah term is
-     *   T_s = (s+1)! / [(s-α₁)!(s-α₂)!(s-α₃)!(s-α₄)!(β₁-s)!(β₂-s)!(β₃-s)!]
-     * with α₁..₄ the four triangle sums and β₁..₃ the three quadruple
-     * sums.  The successive-term ratio
-     *   T_{s+1}/T_s = (s+2)(β₁-s)(β₂-s)(β₃-s)
-     *               / [(s+1-α₁)(s+1-α₂)(s+1-α₃)(s+1-α₄)]
-     * gives an integer recurrence on scaled_s = LCM·T_s,
-     *   scaled_{s+1} (s+1-α₁)(s+1-α₂)(s+1-α₃)(s+1-α₄)
-     *     = scaled_s (s+2)(β₁-s)(β₂-s)(β₃-s).
-     *
-     * Each factor is bounded above by ~2·MAX_FACTORIAL_ARG: triangle
-     * sums αᵢ are at most MAX_FACTORIAL_ARG-1 (else build_outer_sqrt_6j
-     * would have aborted in Pass 1), and quadruple sums βⱼ pair two
-     * triangles that share one j, so βⱼ ≤ 2·MAX_FACTORIAL_ARG.  The
-     * batched quadruple product therefore fits in uint64 when
-     * (2·MAX_FACTORIAL_ARG)⁴ ≤ 2⁶⁴, i.e. MAX_FACTORIAL_ARG ≤ 2¹⁵ ·
-     * something; we conservatively pin the static_assert at 32767.
-     * Algorithm D in bigint_div128 handles the resulting 64-bit
-     * divisor on every backend.
-     */
-#if MAX_FACTORIAL_ARG > 32767
-#error "MAX_FACTORIAL_ARG too large for batched 6j Pass-2 ratio update (quadruple product would overflow uint64); regenerate the prime table with a smaller --limit, or split this loop into pairwise mul/div"
+     * For the ratio update below, letting M = MAX_FACTORIAL_ARG - 1:
+     *   b_u - s <= min(paired triangle sums) <= M,  s + 2 <= 2M + 1,
+     *   s + 1 - a_i <= M,
+     * so num <= (2M + 1) * M^3 and den <= M^4, both fitting in uint64_t
+     * whenever MAX_FACTORIAL_ARG <= 55108. */
+#if MAX_FACTORIAL_ARG > 55108
+#error "MAX_FACTORIAL_ARG too large for batched 6j ratio update (quadruple product would overflow uint64); regenerate the prime table with a smaller --limit, or split this loop into pairwise mul/div"
 #endif
     {
-        uint64_t a1 = (uint64_t)((tj1 + tj2 + tj3) / 2);
-        uint64_t a2 = (uint64_t)((tj1 + tj5 + tj6) / 2);
-        uint64_t a3 = (uint64_t)((tj4 + tj2 + tj6) / 2);
-        uint64_t a4 = (uint64_t)((tj4 + tj5 + tj3) / 2);
-        uint64_t b1 = (uint64_t)((tj1 + tj2 + tj4 + tj5) / 2);
-        uint64_t b2 = (uint64_t)((tj2 + tj3 + tj5 + tj6) / 2);
-        uint64_t b3 = (uint64_t)((tj1 + tj3 + tj4 + tj6) / 2);
+        int ia1 = (tj1 + tj2 + tj3) / 2;
+        int ia2 = (tj1 + tj5 + tj6) / 2;
+        int ia3 = (tj4 + tj2 + tj6) / 2;
+        int ia4 = (tj4 + tj5 + tj3) / 2;
+        int ib1 = (tj1 + tj2 + tj4 + tj5) / 2;
+        int ib2 = (tj2 + tj3 + tj5 + tj6) / 2;
+        int ib3 = (tj1 + tj3 + tj4 + tj6) / 2;
 
-        /* Seed: scaled_{s_min} = LCM·T_{s_min} via the existing
-         * prime-power helper from the cached pfrac for term 0. */
-        pfrac_lcm_scaled_product(scaled, lcm_exp, scratch->terms[0].exp, +1,
-                                  lcm_max_idx, ws);
-        if ((s_min & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
-        else                  bigint_add(sum_neg, sum_neg, scaled);
+        pfrac_mul_factorial(term0, s_min + 1);
+        pfrac_div_factorial(term0, s_min - ia1);
+        pfrac_div_factorial(term0, s_min - ia2);
+        pfrac_div_factorial(term0, s_min - ia3);
+        pfrac_div_factorial(term0, s_min - ia4);
+        pfrac_div_factorial(term0, ib1 - s_min);
+        pfrac_div_factorial(term0, ib2 - s_min);
+        pfrac_div_factorial(term0, ib3 - s_min);
 
-        /* Step s -> s+1.  At s = s_max we stop without applying the
-         * ratio: (β-s) would hit 0 there for the i with βᵢ = s_max. */
-        for (s = s_min; s < s_max; s++) {
-            uint64_t us  = (uint64_t)s;
-            uint64_t num = (us + 2) * (b1 - us) * (b2 - us) * (b3 - us);
-            uint64_t den = (us + 1 - a1) * (us + 1 - a2)
-                         * (us + 1 - a3) * (us + 1 - a4);
-            bigint_mul_u64(scaled, scaled, num);
-            bigint_div_u64_exact(scaled, scaled, den);
+        bigint_reserve(scaled, mw);
+        bigint_set_u64(scaled, 1);
+        pfrac_bigint_mul_prime_pow_array(scaled, term0->exp,
+                                          term0->max_idx, ws);
 
-            if (((s + 1) & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
-            else                    bigint_add(sum_neg, sum_neg, scaled);
+        bigint_reserve(&out->sum, mw);
+        if (s_min == s_max) {
+            bigint_copy(&out->sum, scaled);
+            out->sum_sign = (s_min & 1) ? -1 : 1;
+        } else {
+            uint64_t a1 = (uint64_t)ia1, a2 = (uint64_t)ia2;
+            uint64_t a3 = (uint64_t)ia3, a4 = (uint64_t)ia4;
+            uint64_t b1 = (uint64_t)ib1, b2 = (uint64_t)ib2, b3 = (uint64_t)ib3;
+
+            bigint_set_zero(sum_pos);
+            bigint_set_zero(sum_neg);
+            bigint_reserve(sum_pos, mw);
+            bigint_reserve(sum_neg, mw);
+
+            if ((s_min & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
+            else                  bigint_add(sum_neg, sum_neg, scaled);
+
+            for (s = s_min; s < s_max; s++) {
+                uint64_t us  = (uint64_t)s;
+                uint64_t num = (us + 2) * (b1 - us) * (b2 - us) * (b3 - us);
+                uint64_t den = (us + 1 - a1) * (us + 1 - a2)
+                             * (us + 1 - a3) * (us + 1 - a4);
+                bigint_mul_div_u64_exact(scaled, num, den);
+
+                if (((s + 1) & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
+                else                    bigint_add(sum_neg, sum_neg, scaled);
+            }
+
+            out->sum_sign = bigint_sub_signed(&out->sum, sum_pos, sum_neg);
         }
     }
 
-    out->sum_sign = bigint_sub_signed(&out->sum, sum_pos, sum_neg);
-
-    /* Build output bigints: reserve before set_u64 so the cap-from-0
-     * growth and the subsequent grow-to-mw collapse into a single
-     * realloc per output bigint. */
     bigint_reserve(&out->int_num,  mw);
     bigint_reserve(&out->int_den,  mw);
     bigint_reserve(&out->sqrt_num, mw);
@@ -239,8 +215,6 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
                                &out->int_num, &out->int_den,
                                &out->sqrt_num, &out->sqrt_den, ws);
 
-    pfrac_bigint_mul_prime_pow_array(&out->int_den, lcm_exp, lcm_max_idx, ws);
-
     wignernj_scratch_relinquish(scratch);
 }
 
@@ -249,17 +223,18 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
 int wigner6j_max_factorial(int tj1, int tj2, int tj3,
                            int tj4, int tj5, int tj6)
 {
-    /* (s+1)! with s_max = max sum-of-4 across the three combinations
-     * the Racah sum's denominator factorials reference dominates the
-     * factorial-argument upper bound.  Triangle-Δ denominators are
-     * sums-of-3 and are bounded by these. */
-    int a = (tj1 + tj2 + tj4 + tj5) / 2;
-    int b = (tj2 + tj3 + tj5 + tj6) / 2;
-    int c = (tj1 + tj3 + tj4 + tj6) / 2;
-    int s = a;
-    if (b > s) s = b;
-    if (c > s) s = c;
-    return s + 1;
+    /* Because wigner6j_exact factors only the outer triangle Deltas and
+     * the seed term T_{s_min} (all subsequent terms are reached by integer
+     * recurrence without consulting the prime table), the exact maximum
+     * factorial argument referenced is s_min + 1 = max_triangle + 1. */
+    int s_min, s_max;
+    if (!selection_rules_6j(tj1, tj2, tj3, tj4, tj5, tj6)) return 1;
+    if (tj1 > 2 * MAX_FACTORIAL_ARG || tj2 > 2 * MAX_FACTORIAL_ARG ||
+        tj3 > 2 * MAX_FACTORIAL_ARG || tj4 > 2 * MAX_FACTORIAL_ARG ||
+        tj5 > 2 * MAX_FACTORIAL_ARG || tj6 > 2 * MAX_FACTORIAL_ARG)
+        return MAX_FACTORIAL_ARG + 1;
+    bounds_6j(tj1, tj2, tj3, tj4, tj5, tj6, &s_min, &s_max);
+    return s_min + 1;
 }
 
 float wigner6j_f(int tj1, int tj2, int tj3, int tj4, int tj5, int tj6)

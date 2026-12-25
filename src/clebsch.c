@@ -14,6 +14,7 @@
 #include "wignernj_exact.h"
 #include "scratch.h"
 #include "wignernj.h"
+#include <stdint.h>
 
 /*
  * Internal: compute the exact CG coefficient.
@@ -25,11 +26,14 @@ static void clebsch_gordan_exact(int tj1, int tm1, int tj2, int tm2,
                                   wignernj_exact_t *out)
 {
     int phase;
-    /* m conservation -- short-circuit before wigner3j_exact (which would
-     * also reset out, but only after a selection-rule check that doesn't
-     * cover the CG-specific m1+m2 = M constraint).  Reset here so that
-     * out is in a known-zero state when we set is_zero=1 below. */
-    if (tm1 + tm2 != tM) { wignernj_exact_reset(out); out->is_zero = 1; return; }
+    /* m conservation and |M| <= J (also guards against -INT_MIN overflow
+     * when negating tM below). */
+    if ((int64_t)tm1 + (int64_t)tm2 != (int64_t)tM ||
+        tJ < 0 || tM < -tJ || tM > tJ) {
+        wignernj_exact_reset(out);
+        out->is_zero = 1;
+        return;
+    }
 
     /* Compute the underlying 3j symbol exactly.  wigner3j_exact resets
      * out itself, so no init is needed here. */
@@ -37,7 +41,7 @@ static void clebsch_gordan_exact(int tj1, int tm1, int tj2, int tm2,
     if (out->is_zero) return;
 
     /* Phase: (-1)^(j1-j2+M) = (-1)^((tj1-tj2+tM)/2) */
-    phase = (((tj1 - tj2 + tM) / 2) & 1) ? -1 : 1;
+    phase = (((((int64_t)tj1 - tj2 + tM) / 2) & 1) != 0) ? -1 : 1;
     out->sign *= phase;
 
     /* Multiply by sqrt(2J+1). */
@@ -47,10 +51,7 @@ static void clebsch_gordan_exact(int tj1, int tm1, int tj2, int tm2,
 int clebsch_gordan_max_factorial(int tj1, int tm1, int tj2, int tm2,
                                   int tJ,  int tM)
 {
-    /* CG = (-1)^(...) * sqrt(2J+1) * 3j(j1, j2, J; m1, m2, -M).  The
-     * sqrt(2J+1) factor is folded in via bigint_mul_prime_pow without
-     * touching the factorial cache, so the bound is exactly
-     * wigner3j_max_factorial of the underlying 3j. */
+    if (tJ < 0 || tM < -tJ || tM > tJ) return 1;
     return wigner3j_max_factorial(tj1, tj2, tJ, tm1, tm2, -tM);
 }
 

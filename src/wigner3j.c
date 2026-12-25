@@ -20,30 +20,38 @@
 #include "primes.h"
 #include "scratch.h"
 #include "wignernj.h"
-#include <stdlib.h>      /* abs */
+#include <stdint.h>
+#include <string.h>
 
 /* ── selection rules ─────────────────────────────────────────────────────── */
 
 static int triangle_ok(int ta, int tb, int tc)
 {
+    int64_t a = ta, b = tb, c = tc;
+    int64_t diff;
+    if (a < 0 || b < 0 || c < 0) return 0;
     /* ta+tb+tc must be even (so that j-sums are integers) */
-    if ((ta + tb + tc) & 1) return 0;
-    if (tc < abs(ta - tb)) return 0;
-    if (tc > ta + tb)      return 0;
+    if ((a + b + c) & 1) return 0;
+    diff = (a >= b) ? (a - b) : (b - a);
+    if (c < diff || c > a + b) return 0;
     return 1;
 }
 
 static int selection_rules_3j(int tj1, int tj2, int tj3,
                                int tm1, int tm2, int tm3)
 {
-    /* m conservation */
-    if (tm1 + tm2 + tm3 != 0) return 0;
-    /* m within j */
-    if (abs(tm1) > tj1 || abs(tm2) > tj2 || abs(tm3) > tj3) return 0;
-    /* same half-integer type: tmi must have same parity as tji */
-    if (((tj1 - tm1) & 1) || ((tj2 - tm2) & 1) || ((tj3 - tm3) & 1)) return 0;
-    /* triangle */
+    /* triangle (also enforces tj1, tj2, tj3 >= 0) */
     if (!triangle_ok(tj1, tj2, tj3)) return 0;
+    /* m conservation */
+    if ((int64_t)tm1 + (int64_t)tm2 + (int64_t)tm3 != 0) return 0;
+    /* m within j */
+    if (tm1 < -tj1 || tm1 > tj1 ||
+        tm2 < -tj2 || tm2 > tj2 ||
+        tm3 < -tj3 || tm3 > tj3) return 0;
+    /* same half-integer type: tmi must have same parity as tji */
+    if ((((int64_t)tj1 - tm1) & 1) ||
+        (((int64_t)tj2 - tm2) & 1) ||
+        (((int64_t)tj3 - tm3) & 1)) return 0;
     return 1;
 }
 
@@ -91,12 +99,24 @@ static void build_outer_sqrt_3j(pfrac_t *outer,
     pfrac_mul_factorial(outer, (tj1 - tj2 + tj3) / 2);
     pfrac_mul_factorial(outer, (-tj1 + tj2 + tj3) / 2);
     /* m-dependent sqrt numerator factorials */
-    pfrac_mul_factorial(outer, (tj1 + tm1) / 2);
-    pfrac_mul_factorial(outer, (tj1 - tm1) / 2);
-    pfrac_mul_factorial(outer, (tj2 + tm2) / 2);
-    pfrac_mul_factorial(outer, (tj2 - tm2) / 2);
-    pfrac_mul_factorial(outer, (tj3 + tm3) / 2);
-    pfrac_mul_factorial(outer, (tj3 - tm3) / 2);
+    if (tm1 == 0) {
+        pfrac_add_factorial_scaled(outer, tj1 / 2, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tj1 + tm1) / 2);
+        pfrac_mul_factorial(outer, (tj1 - tm1) / 2);
+    }
+    if (tm2 == 0) {
+        pfrac_add_factorial_scaled(outer, tj2 / 2, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tj2 + tm2) / 2);
+        pfrac_mul_factorial(outer, (tj2 - tm2) / 2);
+    }
+    if (tm3 == 0) {
+        pfrac_add_factorial_scaled(outer, tj3 / 2, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tj3 + tm3) / 2);
+        pfrac_mul_factorial(outer, (tj3 - tm3) / 2);
+    }
     /* Delta denominator factorial */
     pfrac_div_factorial(outer, (tj1 + tj2 + tj3) / 2 + 1);
 }
@@ -105,15 +125,14 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
                     int tm1, int tm2, int tm3,
                     wignernj_exact_t *out)
 {
-    int s, s_min, s_max, pi;
+    int s, s_min, s_max;
     wignernj_scratch_t *scratch;
     bigint_ws_t *ws;
-    pfrac_t  *outer, *term;
+    pfrac_t  *outer, *term0, *cur;
     int      *lcm_exp;
     bigint_t *sum_pos, *sum_neg, *scaled;
     size_t mw;
     int lcm_max_idx;
-    int n_terms;
 
     /* Reset (rather than init) `out`: callers always pass a previously-
      * initialised wignernj_exact_t (either freshly allocated or held in
@@ -125,6 +144,9 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
         out->is_zero = 1;
         return;
     }
+    if (tj1 > 2 * MAX_FACTORIAL_ARG || tj2 > 2 * MAX_FACTORIAL_ARG ||
+        tj3 > 2 * MAX_FACTORIAL_ARG)
+        pfrac_check_factorial_limit(MAX_FACTORIAL_ARG + 1);
 
     /* Closed-form fast path for (j1 j2 j3; 0 0 0): the standard Racah
      * single-sum collapses to the well-known closed form
@@ -153,39 +175,30 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
         scratch  = wignernj_scratch_acquire();
         ws       = &scratch->ws;
         outer    = &scratch->pfracs[0];
-        pfrac_t *closed = &scratch->pfracs[1];
 
         mw = bigint_words_for_factorial((tj1 + tj2 + tj3) / 2 + 5);
         bigint_ws_reserve(ws, mw);
-        bigint_reserve(&out->sum,      mw);
         bigint_reserve(&out->int_num,  mw);
         bigint_reserve(&out->int_den,  mw);
         bigint_reserve(&out->sqrt_num, mw);
         bigint_reserve(&out->sqrt_den, mw);
 
-        /* Outer sqrt factor: Delta^2(j1,j2,j3) */
+        /* Fold both Delta^2(j1,j2,j3) and [g! / ((g-j1)!(g-j2)!(g-j3)!)]^2
+         * into `outer` so common prime powers cancel before materialising
+         * a single reduced (int_num, int_den, sqrt_num, sqrt_den) tuple. */
         pfrac_zero(outer);
         pfrac_mul_factorial(outer, (tj1 + tj2 - tj3) / 2);
         pfrac_mul_factorial(outer, (tj1 - tj2 + tj3) / 2);
         pfrac_mul_factorial(outer, (-tj1 + tj2 + tj3) / 2);
         pfrac_div_factorial(outer, (tj1 + tj2 + tj3) / 2 + 1);
+        pfrac_add_factorial_scaled(outer, g,       2);
+        pfrac_add_factorial_scaled(outer, g - j1, -2);
+        pfrac_add_factorial_scaled(outer, g - j2, -2);
+        pfrac_add_factorial_scaled(outer, g - j3, -2);
 
-        /* Closed-form Racah sum: g! / [(g-j1)! (g-j2)! (g-j3)!] */
-        pfrac_zero(closed);
-        pfrac_mul_factorial(closed, g);
-        pfrac_div_factorial(closed, g - j1);
-        pfrac_div_factorial(closed, g - j2);
-        pfrac_div_factorial(closed, g - j3);
-
-        /* Materialise the multinomial coefficient as out->sum.  Every
-         * exp[i] of `closed` is non-negative because the multinomial
-         * is a positive integer (triangle inequality forces g >= j_i). */
         bigint_set_u64(&out->sum, 1);
-        pfrac_bigint_mul_prime_pow_array(&out->sum,
-                                          closed->exp, closed->max_idx, ws);
         out->sum_sign = +1;
 
-        /* Outer sqrt split */
         bigint_set_u64(&out->int_num,  1);
         bigint_set_u64(&out->int_den,  1);
         bigint_set_u64(&out->sqrt_num, 1);
@@ -214,6 +227,8 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
     scratch  = wignernj_scratch_acquire();
     ws       = &scratch->ws;
     outer    = &scratch->pfracs[0];
+    term0    = &scratch->pfracs[1];
+    cur      = &scratch->pfracs[2];
     lcm_exp  =  scratch->lcm_exp[0];
     sum_pos  = &scratch->bigints[0];
     sum_neg  = &scratch->bigints[1];
@@ -222,112 +237,121 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
     bigint_ws_reserve(ws, mw);
     pfrac_zero(outer);
     wignernj_scratch_lcm_clear(scratch, 0);
-    bigint_set_zero(sum_pos);
-    bigint_set_zero(sum_neg);
-    bigint_set_zero(scaled);
-    bigint_reserve(sum_pos, mw);
-    bigint_reserve(sum_neg, mw);
-    bigint_reserve(scaled,  mw);
 
-    /* Compute outer sqrt factor */
+    /* Compute outer sqrt factor (also validates factorial ceiling) */
     build_outer_sqrt_3j(outer, tj1, tj2, tj3, tm1, tm2, tm3);
 
-    /* ── Pass 1: build each term pfrac once into the cache, find LCM ── */
-    n_terms = s_max - s_min + 1;
-    wignernj_scratch_terms_reserve(scratch, n_terms);
-    lcm_max_idx = 0;
-    for (s = s_min; s <= s_max; s++) {
-        /* Build denominator pfrac for term s:
-         * s! * (j1+j2-j3-s)! * (j1-m1-s)! * (j2+m2-s)! *
-         * (j3-j2+m1+s)! * (j3-j1-m2+s)!
-         */
-        term = &scratch->terms[s - s_min];
-        pfrac_zero(term);
-        pfrac_mul_factorial(term, s);
-        pfrac_mul_factorial(term, (tj1 + tj2 - tj3) / 2 - s);
-        pfrac_mul_factorial(term, (tj1 - tm1) / 2 - s);
-        pfrac_mul_factorial(term, (tj2 + tm2) / 2 - s);
-        pfrac_mul_factorial(term, (tj3 - tj2 + tm1) / 2 + s);
-        pfrac_mul_factorial(term, (tj3 - tj1 - tm2) / 2 + s);
+    {
+        int ia = (tj1 + tj2 - tj3) / 2;
+        int ib = (tj1 - tm1) / 2;
+        int ic = (tj2 + tm2) / 2;
+        int id = (tj3 - tj2 + tm1) / 2;
+        int ie = (tj3 - tj1 - tm2) / 2;
 
-        for (pi = 0; pi < term->max_idx; pi++) {
-            if (term->exp[pi] > lcm_exp[pi])
-                lcm_exp[pi] = term->exp[pi];
+        /* Build seed denominator pfrac D_{s_min} once. */
+        pfrac_zero(term0);
+        pfrac_mul_factorial(term0, s_min);
+        pfrac_mul_factorial(term0, ia - s_min);
+        pfrac_mul_factorial(term0, ib - s_min);
+        pfrac_mul_factorial(term0, ic - s_min);
+        pfrac_mul_factorial(term0, id + s_min);
+        pfrac_mul_factorial(term0, ie + s_min);
+
+        if (s_min == s_max) {
+            /* Single-term sum: LCM == D_{s_min}, so scaled == 1.
+             * Fold D_{s_min}^{-1} directly into outer (subtract 2*exp) so
+             * common factorial primes cancel before bigint materialisation. */
+            int pi;
+            int t_max = term0->max_idx;
+            int * restrict o_exp = outer->exp;
+            const int * restrict t_exp = term0->exp;
+            for (pi = 0; pi < t_max; pi++)
+                o_exp[pi] -= 2 * t_exp[pi];
+            if (t_max > outer->max_idx) outer->max_idx = t_max;
+
+            bigint_reserve(&out->sum, 1);
+            bigint_set_u64(&out->sum, 1);
+            out->sum_sign = (s_min & 1) ? -1 : 1;
+
+            bigint_reserve(&out->int_num,  mw);
+            bigint_reserve(&out->int_den,  mw);
+            bigint_reserve(&out->sqrt_num, mw);
+            bigint_reserve(&out->sqrt_den, mw);
+            bigint_set_u64(&out->int_num,  1);
+            bigint_set_u64(&out->int_den,  1);
+            bigint_set_u64(&out->sqrt_num, 1);
+            bigint_set_u64(&out->sqrt_den, 1);
+
+            pfrac_to_sqrt_rational_ws(outer,
+                                       &out->int_num, &out->int_den,
+                                       &out->sqrt_num, &out->sqrt_den, ws);
+            wignernj_scratch_relinquish(scratch);
+            return;
         }
-        if (term->max_idx > lcm_max_idx) lcm_max_idx = term->max_idx;
-    }
-    wignernj_scratch_lcm_dirty(scratch, 0, lcm_max_idx);
 
-    /* ── Pass 2: incremental walk of LCM-scaled term values ──
-     *
-     * Define D_s = s! · (a-s)! · (b-s)! · (c-s)! · (d+s)! · (e+s)!
-     * with
-     *   a = (tj1+tj2-tj3)/2,  b = (tj1-tm1)/2,  c = (tj2+tm2)/2,
-     *   d = (tj3-tj2+tm1)/2,  e = (tj3-tj1-tm2)/2.
-     * Then scaled_s := LCM/D_s satisfies the integer recurrence
-     *
-     *   scaled_{s+1} · (s+1)(d+s+1)(e+s+1) = scaled_s · (a-s)(b-s)(c-s).
-     *
-     * All six factors are positive integers <= MAX_FACTORIAL_ARG within
-     * the sum range, and Pass 1 has already established the LCM and
-     * stored every term's pfrac in scratch->terms[].  Each step
-     * therefore reduces to a single multiplication by the triple
-     * numerator product and a single exact division by the triple
-     * denominator product on the running scaled bigint -- two
-     * single-word bigint operations per term, replacing the O(pi(j))
-     * prime-power expansion of pfrac_lcm_scaled_product that profiling
-     * identified (62.7% in bigint_mul_u64 inside that helper at
-     * j=4000) as the dominant cost at large j.
-     *
-     * Each triple product is bounded by MAX_FACTORIAL_ARG^3.  The
-     * static_assert below pins this to a compile-time check against
-     * UINT64_MAX so a regenerated prime table that exceeded the
-     * batched-product safe range would break the build with a clear
-     * message rather than silently miscompute.  At the default
-     * MAX_FACTORIAL_ARG = 20020, MAX_FACTORIAL_ARG^3 ~ 8e12 has more
-     * than 11 bits of headroom under UINT64_MAX ~ 1.8e19; the
-     * crossover at 2^64 is around MAX_FACTORIAL_ARG ~ 2.64e6.
-     * Algorithm D in bigint_div128 handles arbitrary 64-bit divisors
-     * on every backend (hardware divq on x86-64, __uint128_t-using
-     * Algorithm D on aarch64 etc., pure-C99 Algorithm D on toolchains
-     * without __uint128_t), so the batched divisor is correct on
-     * every supported target.
-     */
+        /* ── Pass 1: sparse SPF walk of v_p(D_s) to find LCM ──
+         *
+         * Every factor in D_s is <= J = (tj1+tj2+tj3)/2, so all touched
+         * prime indices are < g_pi_table[J]. */
+        pfrac_copy(cur, term0);
+        lcm_max_idx = (int)g_pi_table[(tj1 + tj2 + tj3) / 2];
+        if (term0->max_idx > 0)
+            memcpy(lcm_exp, term0->exp, (size_t)term0->max_idx * sizeof(int));
+
+        {
+            int * restrict c_exp = cur->exp;
+            int * restrict l_exp = lcm_exp;
+            for (s = s_min; s < s_max; s++) {
+                pfrac_spf_dec(c_exp, ia - s);
+                pfrac_spf_dec(c_exp, ib - s);
+                pfrac_spf_dec(c_exp, ic - s);
+                pfrac_spf_inc_lcm(c_exp, l_exp, s + 1);
+                pfrac_spf_inc_lcm(c_exp, l_exp, id + s + 1);
+                pfrac_spf_inc_lcm(c_exp, l_exp, ie + s + 1);
+            }
+        }
+        if (lcm_max_idx > cur->max_idx) cur->max_idx = lcm_max_idx;
+        wignernj_scratch_lcm_dirty(scratch, 0, lcm_max_idx);
+
+        /* ── Pass 2: incremental walk of LCM-scaled term values ──
+         *
+         * scaled_{s+1} = (scaled_s * (a-s)(b-s)(c-s)) / ((s+1)(d+s+1)(e+s+1)),
+         * evaluated via the single-pass fused bigint_mul_div_u64_exact. */
 #if MAX_FACTORIAL_ARG > 2642245
 #error "MAX_FACTORIAL_ARG too large for batched 3j Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller --limit, or replace the batched mul/div in this loop with six single-factor calls"
 #endif
-    {
-        uint64_t a = (uint64_t)((tj1 + tj2 - tj3) / 2);
-        uint64_t b = (uint64_t)((tj1 - tm1) / 2);
-        uint64_t c = (uint64_t)((tj2 + tm2) / 2);
-        uint64_t d = (uint64_t)((tj3 - tj2 + tm1) / 2);
-        uint64_t e = (uint64_t)((tj3 - tj1 - tm2) / 2);
+        bigint_set_zero(sum_pos);
+        bigint_set_zero(sum_neg);
+        bigint_set_zero(scaled);
+        bigint_reserve(sum_pos, mw);
+        bigint_reserve(sum_neg, mw);
+        bigint_reserve(scaled,  mw);
 
-        /* Seed: scaled_{s_min} = LCM/D_{s_min} via the existing
-         * prime-power helper, using the cached pfrac for the first
-         * term.  This is the only call to that helper per wigner3j;
-         * every subsequent term is reached by ratio update below. */
-        pfrac_lcm_scaled_product(scaled, lcm_exp, scratch->terms[0].exp, -1,
-                                  lcm_max_idx, ws);
-        if ((s_min & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
-        else                  bigint_add(sum_neg, sum_neg, scaled);
+        {
+            uint64_t a = (uint64_t)ia;
+            uint64_t b = (uint64_t)ib;
+            uint64_t c = (uint64_t)ic;
+            uint64_t d = (uint64_t)id;
+            uint64_t e = (uint64_t)ie;
 
-        /* Step s -> s+1.  At s = s_max we stop without applying the
-         * ratio: a-s would be 0 there (one of the bounds enforces
-         * s_max <= a, similarly b, c) and the next scaled_s would be
-         * 0 by the well-defined limit, but we never need it. */
-        for (s = s_min; s < s_max; s++) {
-            uint64_t us  = (uint64_t)s;
-            uint64_t num = (a - us) * (b - us) * (c - us);
-            uint64_t den = (us + 1) * (d + us + 1) * (e + us + 1);
-            bigint_mul_u64(scaled, scaled, num);
-            bigint_div_u64(scaled, scaled, den);
+            pfrac_lcm_scaled_product(scaled, lcm_exp, term0->exp, -1,
+                                      lcm_max_idx, ws);
+            if ((s_min & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
+            else                  bigint_add(sum_neg, sum_neg, scaled);
 
-            if (((s + 1) & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
-            else                    bigint_add(sum_neg, sum_neg, scaled);
+            for (s = s_min; s < s_max; s++) {
+                uint64_t us  = (uint64_t)s;
+                uint64_t num = (a - us) * (b - us) * (c - us);
+                uint64_t den = (us + 1) * (d + us + 1) * (e + us + 1);
+                bigint_mul_div_u64_exact(scaled, num, den);
+
+                if (((s + 1) & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
+                else                    bigint_add(sum_neg, sum_neg, scaled);
+            }
         }
     }
 
+    bigint_reserve(&out->sum, mw);
     out->sum_sign = bigint_sub_signed(&out->sum, sum_pos, sum_neg);
 
     /* ── Build output bigints from outer sqrt factor and LCM ── */
@@ -336,6 +360,20 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
      * and the subsequent bigint_reserve(.., mw) would then grow
      * 4→mw (a second realloc).  Reserving first collapses the two
      * reallocs into one. */
+    /* Fold LCM^{-1} directly into the outer sqrt pfrac (subtracting 2*lcm_exp)
+     * BEFORE bigint materialisation: this cancels the Theta(j log j)-bit
+     * common factorial primes between outer and LCM in O(pi(j)) integer ops,
+     * shrinking both int_num and int_den to Theta(j) bits and eliminating
+     * a separate pfrac_bigint_mul_prime_pow_array sweep for LCM. */
+    {
+        int pi;
+        int * restrict o_exp = outer->exp;
+        const int * restrict l_exp = lcm_exp;
+        for (pi = 0; pi < lcm_max_idx; pi++)
+            o_exp[pi] -= 2 * l_exp[pi];
+        if (lcm_max_idx > outer->max_idx) outer->max_idx = lcm_max_idx;
+    }
+
     bigint_reserve(&out->int_num,  mw);
     bigint_reserve(&out->int_den,  mw);
     bigint_reserve(&out->sqrt_num, mw);
@@ -349,8 +387,6 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
                                &out->int_num, &out->int_den,
                                &out->sqrt_num, &out->sqrt_den, ws);
 
-    pfrac_bigint_mul_prime_pow_array(&out->int_den, lcm_exp, lcm_max_idx, ws);
-
     wignernj_scratch_relinquish(scratch);
 }
 
@@ -361,9 +397,13 @@ int wigner3j_max_factorial(int tj1, int tj2, int tj3,
 {
     /* The largest factorial referenced in wigner3j_exact is the Δ
      * denominator (j1+j2+j3+1)!.  All m-dependent and Racah-sum
-     * factorials have arguments <= (j1+j2+j3)/2. */
+     * factorials have arguments <= (j1+j2+j3)/2.  Clamp to >= 1 so
+     * negative/invalid inputs never trigger wignernj_warmup_to(0). */
+    int64_t sum;
     (void)tm1; (void)tm2; (void)tm3;
-    return (tj1 + tj2 + tj3) / 2 + 1;
+    if (!triangle_ok(tj1, tj2, tj3)) return 1;
+    sum = ((int64_t)tj1 + tj2 + tj3) / 2 + 1;
+    return (sum > MAX_FACTORIAL_ARG + 1) ? (MAX_FACTORIAL_ARG + 1) : (int)sum;
 }
 
 /* The public wrappers compute through the cached wignernj_exact_t held in
