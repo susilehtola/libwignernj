@@ -189,6 +189,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   author-level ORCID field to use; `CITATION.cff` remains the canonical
   home for the identifier, carrying it on both the software entry and
   the `preferred-citation`.
+- **PyPI wheels for CPython 3.15.**  `publish-pypi.yml` now builds
+  `cp315-*` wheels in addition to 3.9 – 3.14, using cibuildwheel 4.4
+  (3.4 has no Python 3.15 build), the matching trove classifier is added
+  to `pyproject.toml`, and the per-push CI matrix gains a 3.15 cell.
 
 ## [0.8.0] – 2026-06-29
 
