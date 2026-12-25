@@ -42,16 +42,21 @@ void bigint_copy(bigint_t *dst, const bigint_t *src)
     fmpz_set(dst->v, src->v);
 }
 
+static void fmpz_set_u64_portable(fmpz_t dst, uint64_t v)
+{
+#if FLINT_BITS >= 64
+    fmpz_set_ui(dst, (ulong)v);
+#else
+    /* 32-bit targets where FLINT's `ulong` is 32 bits. */
+    fmpz_set_ui(dst, (ulong)(v >> 32));
+    fmpz_mul_2exp(dst, dst, 32);
+    fmpz_add_ui(dst, dst, (ulong)(v & 0xFFFFFFFFULL));
+#endif
+}
+
 void bigint_set_u64(bigint_t *a, uint64_t v)
 {
-    /* Build the value via mpz to avoid assuming 64-bit `ulong'. */
-    mpz_t m;
-    mpz_init(m);
-    mpz_set_ui(m, (unsigned long)(v >> 32));
-    mpz_mul_2exp(m, m, 32);
-    mpz_add_ui(m, m, (unsigned long)(v & 0xFFFFFFFFUL));
-    fmpz_set_mpz(a->v, m);
-    mpz_clear(m);
+    fmpz_set_u64_portable(a->v, v);
 }
 
 void bigint_reserve(bigint_t *a, size_t cap)
@@ -102,41 +107,61 @@ void bigint_mul(bigint_t *r, const bigint_t *a, const bigint_t *b)
 
 void bigint_mul_u64(bigint_t *r, const bigint_t *a, uint64_t b)
 {
-    fmpz_mul_ui(r->v, a->v, (unsigned long)b);
+#if FLINT_BITS >= 64
+    fmpz_mul_ui(r->v, a->v, (ulong)b);
+#else
+    if (b <= (uint64_t)(~(ulong)0)) {
+        fmpz_mul_ui(r->v, a->v, (ulong)b);
+    } else {
+        fmpz_t fb;
+        fmpz_init(fb);
+        fmpz_set_u64_portable(fb, b);
+        fmpz_mul(r->v, a->v, fb);
+        fmpz_clear(fb);
+    }
+#endif
 }
 
 void bigint_div_u64(bigint_t *r, const bigint_t *a, uint64_t b)
 {
     /* Caller guarantees exactness:  a is a multiple of b. */
-    fmpz_divexact_ui(r->v, a->v, (unsigned long)b);
+#if FLINT_BITS >= 64
+    fmpz_divexact_ui(r->v, a->v, (ulong)b);
+#else
+    if (b <= (uint64_t)(~(ulong)0)) {
+        fmpz_divexact_ui(r->v, a->v, (ulong)b);
+    } else {
+        fmpz_t fb;
+        fmpz_init(fb);
+        fmpz_set_u64_portable(fb, b);
+        fmpz_divexact(r->v, a->v, fb);
+        fmpz_clear(fb);
+    }
+#endif
 }
 
 void bigint_div_u64_exact(bigint_t *r, const bigint_t *a, uint64_t d)
 {
-    /* FLINT's fmpz_divexact_ui already exploits the exact-divisibility
-     * precondition with Hensel-style arithmetic internally, so the
-     * "exact" variant is just the same call as bigint_div_u64 for
-     * this backend.  The naming-distinction matters only for the
-     * in-tree backend, where bigint_div_u64 carries a remainder
-     * through the per-limb 128/64 path while bigint_div_u64_exact
-     * uses modular-inverse multiplication. */
-    fmpz_divexact_ui(r->v, a->v, (unsigned long)d);
+    bigint_div_u64(r, a, d);
+}
+
+void bigint_mul_div_u64_exact(bigint_t *a, uint64_t num, uint64_t den)
+{
+    bigint_mul_u64(a, a, num);
+    bigint_div_u64_exact(a, a, den);
 }
 
 void bigint_mul_prime_pow(bigint_t *a, uint64_t p, int k)
 {
     if (k <= 0) return;
     if (p == 2) {
-        fmpz_mul_2exp(a->v, a->v, (unsigned long)k);
+        fmpz_mul_2exp(a->v, a->v, (ulong)k);
         return;
     }
-    /* Compute p^k once and multiply in.  fmpz_pow_ui is FLINT's
-     * binary-exponentiation routine, so we don't need to roll our
-     * own. */
     fmpz_t pk;
     fmpz_init(pk);
-    fmpz_set_ui(pk, (unsigned long)p);
-    fmpz_pow_ui(pk, pk, (unsigned long)k);
+    fmpz_set_u64_portable(pk, p);
+    fmpz_pow_ui(pk, pk, (ulong)k);
     fmpz_mul(a->v, a->v, pk);
     fmpz_clear(pk);
 }
@@ -145,15 +170,13 @@ void bigint_div_prime_pow(bigint_t *a, uint64_t p, int k)
 {
     if (k <= 0) return;
     if (p == 2) {
-        /* a is non-negative and exactly divisible, so a right shift
-         * is exact-floor-division. */
-        fmpz_tdiv_q_2exp(a->v, a->v, (unsigned long)k);
+        fmpz_tdiv_q_2exp(a->v, a->v, (ulong)k);
         return;
     }
     fmpz_t pk;
     fmpz_init(pk);
-    fmpz_set_ui(pk, (unsigned long)p);
-    fmpz_pow_ui(pk, pk, (unsigned long)k);
+    fmpz_set_u64_portable(pk, p);
+    fmpz_pow_ui(pk, pk, (ulong)k);
     fmpz_divexact(a->v, a->v, pk);
     fmpz_clear(pk);
 }

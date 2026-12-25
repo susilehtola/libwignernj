@@ -78,6 +78,11 @@ void bigint_div_u64(bigint_t *r, const bigint_t *a, uint64_t b);
  * hardware division per limb that bigint_div_u64 does -- typically
  * ~5x faster per limb when both inputs are multi-word.  r may alias a. */
 void bigint_div_u64_exact(bigint_t *r, const bigint_t *a, uint64_t d);
+/* Fused in-place exact rational update: a = (a * num) / den, where
+ * den > 0 divides (a * num) evenly.  Cancels common powers of two and
+ * fuses the low-to-high multiplication with Hensel exact division into
+ * a single limb sweep. */
+void bigint_mul_div_u64_exact(bigint_t *a, uint64_t num, uint64_t den);
 /* Multiply a by p^k in-place (p is a prime that fits in uint64_t). */
 void bigint_mul_prime_pow(bigint_t *a, uint64_t p, int k);
 /* Exact division by p^k in-place. */
@@ -142,11 +147,10 @@ long double bigint_frexpl(const bigint_t *a, int *out_exp);
 
 /* IEEE 754 binary128 ("quadruple precision", __float128).  Built only when
  * the compiler provides the type -- detected at configure time and exposed
- * through WIGNERNJ_HAVE_QUADMATH.  The conversion combines the top three
- * 64-bit words of `a` in __float128 arithmetic, which gives 192 bits of
- * raw precision for a 113-bit mantissa: the bottom ~79 bits are dropped,
- * which is enough headroom for the 2-ulp test tolerance used everywhere
- * in the verification harness. */
+ * through WIGNERNJ_HAVE_QUADMATH.  Both backends perform exact 0.5-ULP
+ * IEEE 754 round-to-nearest-even to the 113-bit binary128 significand
+ * (via extract_mantissa_128 on the in-tree backend, and via 113-bit MPFR
+ * MPFR_RNDN on the FLINT backend). */
 #ifdef WIGNERNJ_HAVE_QUADMATH
 #include <quadmath.h>
 __float128  bigint_to_float128(const bigint_t *a);

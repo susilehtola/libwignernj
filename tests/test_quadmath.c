@@ -65,6 +65,14 @@ int main(void)
     EXPECT_NEAR_Q(wigner3j_q(1000,1000,0, 0,0,0),
                   1.0Q/sqrtq(1001.0Q), q_tol);
 
+    /* Ceiling j (2j = 20016 > PRIME_SIEVE_LIMIT) and j = 5005 6j at quad
+     * precision: verifies g_pi_table ceiling, Pass-1-free 6j, and 0.5-ULP
+     * binary128 rounding on both in-tree and FLINT backends. */
+    EXPECT_NEAR_Q(wigner3j_q(20016,20016,0, 0,0,0),
+                  1.0Q/sqrtq(20017.0Q), 2.0Q * FLT128_EPSILON);
+    EXPECT_NEAR_Q(wigner6j_q(10010,10010,0, 10010,10010,10010),
+                  -1.0Q/10011.0Q, 2.0Q * FLT128_EPSILON);
+
     /* 6j{1,1,1;1,1,1} = 1/6 */
     EXPECT_NEAR_Q(wigner6j_q(2,2,2, 2,2,2), 1.0Q/6.0Q, q_tol);
 

@@ -2,7 +2,35 @@
  * Copyright (c) 2026 Susi Lehtola */
 #include "run_tests.h"
 #include "../src/bigint.h"
+#include "../src/wignernj_exact.h"
 #include <float.h>
+
+/* Pseudo-random n-word operand; all_ones gives the worst case for carries.
+ * Also stores ref = m * a when m != NULL, built one word of a at a time
+ * from bigint_mul_u64, i.e. without any big-by-big multiplication. */
+static void make_operand(bigint_t *a, int n, int all_ones, uint64_t *state,
+                         const bigint_t *m, bigint_t *ref)
+{
+    int i;
+    bigint_t w;
+    bigint_init(&w);
+    bigint_set_zero(a);
+    if (m) bigint_set_zero(ref);
+    for (i = 0; i < n; i++) {
+        uint64_t d;
+        *state ^= *state << 13; *state ^= *state >> 7; *state ^= *state << 17;
+        d = all_ones ? UINT64_MAX : *state;
+        bigint_mul_prime_pow(a, 2, 64);
+        bigint_set_u64(&w, d);
+        bigint_add(a, a, &w);
+        if (m) {
+            bigint_mul_prime_pow(ref, 2, 64);
+            bigint_mul_u64(&w, m, d);
+            bigint_add(ref, ref, &w);
+        }
+    }
+    bigint_free(&w);
+}
 
 int main(void)
 {
@@ -324,22 +352,35 @@ int main(void)
         TEST_NEAR(m * pow(2.0, (double)exp2), 123456789012.0, 1e-10);
     }
 
-    /* extract_mantissa mant=64 rounding overflow: 2^65-1 rounds to 2^65.
-     * Top 64 bits = 0xFFFF...FFFF, round bit = 1 → m++ wraps to 0.
-     * Regression: frexpl must return 0.5 (not 0) with exp=66. */
+    /* Mantissa rounding overflow: with D = LDBL_MANT_DIG, 2^(D+1) - 1 has
+     * D + 1 one bits, so its D leading bits are all ones and the round bit
+     * is set; it must round to 2^(D+1).
+     * Regression: frexpl must return 0.5 (not 0) with exp = D + 2. */
     {
         int exp2;
         long double m;
-#if LDBL_MANT_DIG >= 64
         bigint_set_u64(&a, 1);
-        bigint_mul_prime_pow(&a, 2, 65);   /* a = 2^65 */
+        bigint_mul_prime_pow(&a, 2, LDBL_MANT_DIG + 1);
         bigint_set_u64(&b, 1);
-        bigint_sub_signed(&r, &a, &b);     /* r = 2^65 - 1 */
+        bigint_sub_signed(&r, &a, &b);
         m = bigint_frexpl(&r, &exp2);
-        TEST_NEAR((double)m, 0.5, 1e-14); /* must not be 0 */
-        TEST_ASSERT(exp2 == 66);
-#endif
+        TEST_ASSERT(m == 0.5L);
+        TEST_ASSERT(exp2 == LDBL_MANT_DIG + 2);
     }
+#if LDBL_MANT_DIG > 64
+    /* 2^65 - 1 is exact when long double has more than 64 mantissa bits. */
+    {
+        int exp2;
+        long double m;
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 65);
+        bigint_set_u64(&b, 1);
+        bigint_sub_signed(&r, &a, &b);
+        m = bigint_frexpl(&r, &exp2);
+        TEST_ASSERT(exp2 == 65);
+        TEST_ASSERT(m == 1.0L - ldexpl(1.0L, -65));
+    }
+#endif
 
     /* bigint_add aliasing: r == a (Racah sum accumulation pattern) */
     bigint_set_u64(&a, 100);
@@ -358,6 +399,210 @@ int main(void)
     bigint_set_u64(&b, 123);
     bigint_sub_signed(&a, &a, &b);  /* a = 500 - 123 = 377 */
     TEST_ASSERT(bigint_to_double(&a) == 377.0);
+
+    /* Multi-word bigint_add / bigint_sub_signed in-place carry/borrow
+     * propagation when big has many more limbs than sml (exercises early
+     * carry/borrow exit and r == big no-op tail). */
+    {
+        bigint_t x, y, ref;
+        bigint_init(&x); bigint_init(&y); bigint_init(&ref);
+        /* x = 2^256 - 1 (four limbs of UINT64_MAX), y = 1 -> x + y = 2^256 */
+        bigint_set_u64(&x, 1);
+        bigint_mul_prime_pow(&x, 2, 256);
+        bigint_set_u64(&y, 1);
+        bigint_copy(&ref, &x);
+        bigint_sub_signed(&x, &x, &y);     /* four 0xFFFF...FFFF limbs */
+        TEST_ASSERT(x.size == 4);
+        bigint_add(&x, &x, &y);            /* carry propagates across 4 limbs */
+        TEST_ASSERT(bigint_cmp(&x, &ref) == 0);
+        /* Now x = 2^256 (5 limbs), add y = 5 in-place (no carry beyond limb 0) */
+        bigint_set_u64(&y, 5);
+        bigint_add(&x, &x, &y);
+        TEST_ASSERT(x.size == 5 && x.words[0] == 5 && x.words[4] == 1);
+        bigint_sub_signed(&x, &x, &y);
+        TEST_ASSERT(bigint_cmp(&x, &ref) == 0);
+        bigint_free(&x); bigint_free(&y); bigint_free(&ref);
+    }
+
+    /* Fused bigint_mul_div_u64_exact across 0-limb, 1-limb, limb-growing,
+     * and multi-limb operands for odd, even-power-of-2, and mixed 64-bit
+     * numerator/denominator pairs. */
+    {
+        const uint64_t nums[] = {
+            0ULL, 1ULL, 2ULL, 7ULL, 64ULL, 999983ULL,
+            0x100000007ULL, 0x7FFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFEULL
+        };
+        const uint64_t dens[] = {
+            1ULL, 2ULL, 3ULL, 6ULL, 64ULL, 123456789ULL,
+            0x100000007ULL, 0x8000000000000000ULL, 0xFFFFFFFFFFFFFFFFULL
+        };
+        size_t in_i, id_i;
+        int sh;
+        bigint_t base, work, ref;
+        bigint_init(&base); bigint_init(&work); bigint_init(&ref);
+
+        /* Zero input stays zero */
+        bigint_set_zero(&work);
+        bigint_mul_div_u64_exact(&work, 17, 3);
+        TEST_ASSERT(bigint_is_zero(&work));
+
+        for (sh = 0; sh <= 192; sh += 64) {
+            for (id_i = 0; id_i < sizeof(dens)/sizeof(dens[0]); id_i++) {
+                uint64_t den = dens[id_i];
+                /* Build base = (seed * 2^sh) * den so den divides base*num
+                 * for every num, while also testing 1-limb cases at sh == 0
+                 * when den fits in < 32 bits. */
+                bigint_set_u64(&base, 0x13579BDFULL);
+                if (sh > 0) bigint_mul_prime_pow(&base, 2, sh);
+                bigint_mul_u64(&ref, &base, den);
+                for (in_i = 0; in_i < sizeof(nums)/sizeof(nums[0]); in_i++) {
+                    uint64_t num = nums[in_i];
+                    bigint_t expected;
+                    bigint_init(&expected);
+                    bigint_mul_u64(&expected, &base, num);
+                    bigint_copy(&work, &ref);
+                    bigint_mul_div_u64_exact(&work, num, den);
+                    TEST_ASSERT(bigint_cmp(&work, &expected) == 0);
+                    bigint_free(&expected);
+                }
+            }
+        }
+        bigint_free(&base); bigint_free(&work); bigint_free(&ref);
+    }
+
+#if LDBL_MANT_DIG == 113
+    /* Regression: 128-bit IEEE binary128 long double (arm64/ppc64le/riscv64/s390x)
+     * previously double-counted bit (n - 65), turning 2^65 + 3 into 2^65 + 7. */
+    {
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 65);
+        bigint_set_u64(&b, 3);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_long_double(&r) == ldexpl(1.0L, 65) + 3.0L);
+    }
+#endif
+
+#ifdef WIGNERNJ_HAVE_QUADMATH
+    /* Exact 0.5-ULP IEEE 754 binary128 round-to-nearest-even tests for
+     * bigint_to_float128 and bigint_frexp_q (extract_mantissa_128). */
+    {
+        int exp2;
+        __float128 mq;
+        /* 1. Multi-word exact: 2^65 + 3 (exact in 113 bits) */
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 65);
+        bigint_set_u64(&b, 3);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 65) + 3.0Q);
+
+        /* 2. Exact half-ULP tie with even LSB: 2^113 + 1 -> rounds down to 2^113 */
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 113);
+        bigint_set_u64(&b, 1);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 113));
+
+        /* 3. Exact half-ULP tie with odd LSB: 2^113 + 3 -> rounds up to 2^113 + 4 */
+        bigint_set_u64(&b, 3);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 113) + 4.0Q);
+
+        /* 4. Half-ULP + sticky bit: 2^114 + 2 + 1 -> rounds up to 2^114 + 4 */
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 114);
+        bigint_set_u64(&b, 3);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 114) + 4.0Q);
+
+        /* 5. Mantissa overflow carry: 2^114 - 1 -> rounds up to 2^114
+         *    (frexp_q must return 0.5Q with exp2 == 115). */
+        bigint_set_u64(&b, 1);
+        bigint_sub_signed(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 114));
+        mq = bigint_frexp_q(&r, &exp2);
+        TEST_ASSERT(mq == 0.5Q && exp2 == 115);
+        /* Exact values of 49 and 113 bits, and zero. */
+        bigint_set_u64(&r, ((uint64_t)1 << 48) + 1);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 48) + 1.0Q);
+        bigint_set_u64(&a, 1);
+        bigint_mul_prime_pow(&a, 2, 112);
+        bigint_set_u64(&b, 1);
+        bigint_add(&r, &a, &b);
+        TEST_ASSERT(bigint_to_float128(&r) == ldexpq(1.0Q, 112) + 1.0Q);
+        bigint_set_zero(&r);
+        TEST_ASSERT(bigint_to_float128(&r) == 0.0Q);
+    }
+#endif
+
+    /* Regression: wignernj_exact_mul_sqrt_int must factor primes above
+     * PRIME_SIEVE_LIMIT (previously dropped any residual prime > 20011). */
+    {
+        wignernj_exact_t ex;
+        wignernj_exact_init(&ex);
+        bigint_set_u64(&ex.sum, 1);
+        bigint_set_u64(&ex.int_num, 1);
+        bigint_set_u64(&ex.int_den, 1);
+        bigint_set_u64(&ex.sqrt_num, 1);
+        bigint_set_u64(&ex.sqrt_den, 1);
+        /* 9 * 20021 = 3^2 * 20021 (where 20021 is prime > 20011):
+         * int_num must become 3, sqrt_num must become 20021. */
+        wignernj_exact_mul_sqrt_int(&ex, 9 * 20021);
+        TEST_ASSERT(bigint_to_double(&ex.int_num)  == 3.0);
+        TEST_ASSERT(bigint_to_double(&ex.sqrt_num) == 20021.0);
+        /* Multiplying by sqrt(20021 * 20021) puts 20021 into int_num. */
+        wignernj_exact_mul_sqrt_int(&ex, 20021 * 20021);
+        TEST_ASSERT(bigint_to_double(&ex.int_num)  == 3.0 * 20021.0);
+        TEST_ASSERT(bigint_to_double(&ex.sqrt_num) == 20021.0);
+        wignernj_exact_free(&ex);
+    }
+
+    /* Products of large operands, balanced and unbalanced, on both sides of
+     * the Karatsuba threshold.  The symbols only reach these sizes at very
+     * large j, so the routines are tested directly. */
+    {
+        static const int sizes[][2] = {
+            {31, 31}, {32, 32}, {33, 32}, {40, 100}, {65, 64},
+            {129, 127}, {33, 300}, {200, 200}
+        };
+        uint64_t state = 0x9E3779B97F4A7C15ULL;
+        bigint_ws_t ws;
+        bigint_t ref;
+        size_t k;
+        int ones;
+        bigint_ws_init(&ws);
+        bigint_init(&ref);
+        for (k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+            for (ones = 0; ones < 2; ones++) {
+                make_operand(&a, sizes[k][0], ones, &state, NULL, NULL);
+                make_operand(&b, sizes[k][1], ones, &state, &a, &ref);
+                bigint_mul(&r, &a, &b);
+                TEST_ASSERT(bigint_cmp(&r, &ref) == 0);
+                bigint_mul_ws(&r, &b, &a, &ws);
+                TEST_ASSERT(bigint_cmp(&r, &ref) == 0);
+                bigint_mul_ws(&a, &a, &b, &ws);   /* aliased output */
+                TEST_ASSERT(bigint_cmp(&a, &ref) == 0);
+            }
+        }
+        bigint_free(&ref);
+        bigint_ws_free(&ws);
+    }
+
+    /* bigint_div_prime_pow with p == 2: word-aligned, mixed and full shifts */
+    {
+        static const int shifts[] = {1, 63, 64, 65, 128, 200};
+        size_t k;
+        for (k = 0; k < sizeof(shifts) / sizeof(shifts[0]); k++) {
+            bigint_set_u64(&a, 0xFEDCBA9876543211ULL);
+            bigint_mul_prime_pow(&a, 3, 50);
+            bigint_copy(&b, &a);
+            bigint_mul_prime_pow(&a, 2, shifts[k]);
+            bigint_div_prime_pow(&a, 2, shifts[k]);
+            TEST_ASSERT(bigint_cmp(&a, &b) == 0);
+        }
+        bigint_set_u64(&a, 5);
+        bigint_div_prime_pow(&a, 2, 64);
+        TEST_ASSERT(bigint_is_zero(&a));
+    }
 
     bigint_free(&a); bigint_free(&b); bigint_free(&r);
     SUMMARY();
