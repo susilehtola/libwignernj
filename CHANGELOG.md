@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ~10 s).  Replaced with figures extrapolated from the descriptor
   paper's benchmark data using the corrected exponents, with a note
   that the measured slopes below j ~ 200 are pre-asymptotic.
+- **Superseded in this release: 3j cost and wall-clock figures.**  The
+  three entries above describe the code as it was before the Racah-sum
+  changes listed under *Changed* below.  With those changes the 3j (and
+  Gaunt) LCM cancels before any bigint is built, so the 3j is now
+  O(j²) rather than O(j² log j), and the 9j takes ~3 ms at j ~ 100 and
+  ~1.5–2 s at j ~ 1000.  The 9j and Fano X remain O(j³).
+  `README.md`, `docs/reference.md`, and `src/primes.h` give the
+  current figures.
 - **CI jobs broken by the `ubuntu-latest` move to Ubuntu 26.04.**  The
   Python 3.9 Linux cell now runs on `ubuntu-24.04`, since
   `actions/setup-python` has no 3.9 build for 26.04, and the coverage
@@ -51,6 +59,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rather than only in the capture step.  Codecov now receives only
   the filtered report, so its figure covers the library itself and no
   longer counts tests, examples and system headers.  No library change.
+- **Out-of-bounds read on `g_pi_table` for factorial arguments in
+  `(PRIME_SIEVE_LIMIT, MAX_FACTORIAL_ARG]` (`20012..20020`).**
+  `g_pi_table` was generated with `PRIME_SIEVE_LIMIT + 1` (`20012`)
+  entries while `fact_width(n)` indexed `g_pi_table[n]` up to
+  `MAX_FACTORIAL_ARG` (`20020`), causing `wignernj_warmup_to(0)` to
+  crash with `SIGFPE` under LTO static linking and
+  `wigner3j(20016, 20016, 0, 0, 0, 0)` to abort or return `+inf`.
+  `tools/gen_prime_table.py` now emits `MAX_FACTORIAL_ARG + 1` entries.
+- **128-bit IEEE binary128 `long double` (`LDBL_MANT_DIG == 113`,
+  arm64/ppc64le/riscv64/s390x) and `__float128` rounding.**
+  `bigint_to_long_double` and `bigint_frexpl` on 113-bit `long double`
+  targets previously rounded the top 64 bits at bit `n - 65` and then
+  added `lo64_from_words` starting at bit `n - 65`, double-counting bit
+  `n - 65` (~`2^49`-ULP error on multi-limb values such as `2^65 + 3`).
+  Both paths now share a unified exact 0.5-ULP IEEE 754
+  round-to-nearest-even 113-bit extractor (`extract_mantissa_128`).
+- **`wigner6j` and `racah_w` abort for valid equal-j `5003 <= j <= 6673`, and
+  `gaunt` abort for `2l + 1 in [20013, 20019]`.**  Eliminating the
+  redundant Pass-1 `(s + 1)!` factorization in `src/wigner6j.c`
+  restores the full documented `j1 + j2 + j3 <= 20019` (`j <= 6673`)
+  domain, and `pfrac_mul_int` / `wignernj_exact_mul_sqrt_int` now
+  handle integers above `PRIME_SIEVE_LIMIT` cleanly.
+- **Complex `gaunt` now rejects half-integer arguments (`odd 2l` or
+  `odd 2m`),** matching `gaunt_real` instead of returning non-zero
+  values for unphysical half-integer orbital quantum numbers.
+- **Selection-rule and `real_ylm_in_complex_ylm` integer/buffer overflow
+  hardening across C, C++, Fortran, and Python.**
+  - All C selection rules widen arithmetic to `int64_t` and guard
+    against `abs(INT_MIN)` UB and `> 2 * MAX_FACTORIAL_ARG` sums;
+    `racah_w*` avoids returning `-0.0` on vanishing symbols.
+  - `wignernj_real_ylm_in_complex_ylm*`, the C++ vector wrappers, and
+    Python's `real_ylm_in_complex_ylm(l)` check for `(2l + 1)^2` byte
+    count overflow before allocating or writing, fixing a 64-bit
+    `size_t` wraparound for `l >= 2^29` that could under-allocate the
+    buffer (to ~32 GiB at `l = 2^29`), and reject `bool` in Python.
+  - `include/wignernj_mpfr.h` now wraps its declarations in
+    `extern "C"` for C++ callers.
+  - `wignernj.hpp` (`detail::to_two_j`), `wignernj_f90.F90`
+    (`is_half_int*`), and `src/python/wignernjmodule.c`
+    (`parse_half_int`) reject `NaN`, `Inf`, `bool` (Python), and
+    out-of-range integers (fixing Python's silent 32-bit `(int)`
+    truncation of `2**31 -> 0` and clearing live exceptions before
+    `PyObject_GetAttrString`).
+  - Python `precision='float'` now dispatches directly to the C `*_f`
+    entry points instead of double-rounding through `double`, and
+    `setup.py` compiles with `-O3` on Unix matching CMake `Release`.
+  - `src/bigint_flint.c` uses a portable 64-bit helper instead of
+    casting `uint64_t` to `unsigned long` (which truncated values
+    `>= 2^32` on 64-bit Windows LLP64 and 32-bit `i686`).
+  - `wignernj_warmup_to(N)` now reserves `N + 4` matching the
+    per-symbol `wigner*_exact` workspace sizing, and
+    `wigner9j_max_factorial` returns the exact `4j + 1` ceiling rather
+    than overestimating by `3.25x` (`13j + 1`).
+- **Stale documentation references.**  Removed leftover
+  `precision='longdouble'` and `primes_init()` references from
+  `README.md`, `docs/reference.md`, `CMakeLists.txt`, and `examples/`,
+  corrected Python examples that passed `2*j` instead of `j`, and fixed
+  `WIGNERNJ_WIGNERNJ_BUILD_QUADMATH` typos in `CLAUDE.md`.
 
 ### Changed
 - **Citation updated to the published journal reference.**  The
@@ -72,6 +138,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gave `susi.lehtola@gmail.com`; both now use the dotted form.  The two
   spellings deliver to the same mailbox, so this is a consistency fix
   rather than a corrected address.
+- **Major end-to-end performance improvements across all symbol
+  families (up to 8.7× on 3j, 5.4× on 6j, 12.3× on 9j, 8.5× on
+  general Gaunt, and 800× on `m = (0,0,0)` Gaunt in paired P-core
+  benchmarks, while cutting `wignernj_warmup_to(0)` per-thread scratch
+  memory by ~180 MB):**
+  - *Eliminated Pass 1 in 6j and 9j Racah sums:* every 6j Racah term
+    `(s+1)! / prod(...)!` is an exact positive integer (`LCM == 1`),
+    removing Pass 1 from `wigner6j_exact` and all `3 * n_k` Pass-1
+    `racah_6j_sum` sweeps from `wigner9j_exact` (along with a new
+    Pass-2 k-ratio recurrence and `s1 == 0` short-circuit).
+  - *Algebraic LCM cancellation in 3j, Gaunt, and 9j:* folding
+    `-2 * lcm_exp` directly into `outer->exp` cancels the `Θ(j log j)`
+    LCM prime powers against the outer triangle factorials before
+    bigint materialisation, keeping every bigint in 3j and Gaunt
+    strictly `Θ(j)`-bit and reducing the 3j (and hence Clebsch-Gordan)
+    and Gaunt cost from `O(j² log j)` to `O(j²)`; `gaunt_exact` also folds the closed-form
+    `m = (0,0,0)` factor directly into `outer`, eliminating the first
+    Racah sum and final big-integer cross-product for all `m`.
+  - *Packed smallest-prime-factor table (`g_spf_pack`) and incremental
+    factorial cache:* replaces `O(j · π(j))` dense prime sweeps in
+    3j/Gaunt/9j Pass 1 with division-free `O(j log log j)` sparse
+    updates and builds `(n)!` incrementally from `(n - 1)! * n`.
+  - *Fused `bigint_mul_div_u64_exact` and carry-chain improvements:*
+    fuses Pass-2 scalar multiplication, power-of-2 shift, and 4-step
+    Newton-Hensel exact division into one register-pipelined limb
+    sweep, lowers `bigint_addc`/`bigint_subb` to native hardware
+    `adc`/`sbb` carry chains with early carry-termination in
+    `bigint_add`/`bigint_sub_uu`, defers `p = 2` bit-shifts in
+    `pfrac.c`, and removes the `O(N)` `s->terms` heap array from
+    `wignernj_scratch_t`.
 
 ### Added
 - **Author ORCID exposed in the Python package metadata.**  An `ORCID`

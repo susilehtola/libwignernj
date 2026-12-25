@@ -428,7 +428,7 @@ void wignernj_thread_cleanup(void);
   any value `>= wignernj_max_factorial_arg()`) to size the caches to
   the absolute default-build ceiling (j1+j2+j3 ≤ 20019 for 3j / 6j /
   CG / Racah W / Gaunt; equal-j ≤ 5004 for 9j and Fano X), at a memory
-  cost of ~6 MB scratch + ~80 MB factorial cache per thread.  The
+  cost of ~1.5 MB scratch + ~95 MB factorial cache per thread.  The
   per-symbol `wigner*_max_factorial` companions (see below) compute
   the precise `N_max` for a given input.  No-op when thread-local
   storage is unavailable.
@@ -551,7 +551,7 @@ void       wignernj_real_ylm_in_complex_ylm_q(int l, wignernj_cfloat128_t *C_out
 
 The Fortran `wignernj` module exposes the same routines (and real-valued
 convenience wrappers `w3jq`, `w6jq`, `w9jq`, `wcgq`, `wracahwq`,
-`wgauntq`, `wgaunt_realq`) returning `real(real128)`.
+`wfanoxq`, `wgauntq`, `wgaunt_realq`) returning `real(real128)`.
 
 C++ callers get the same `wignernj::symbol3j<T>()` / `cg<T>()` / ...
 template surface at `T = __float128` by including `wignernj_quadmath.hpp`
@@ -573,10 +573,9 @@ wignernj::real_ylm_in_complex_ylm(l, C);
 std::vector<wignernj_cfloat128_t> Cv = wignernj::real_ylm_in_complex_ylm_q(l);
 ```
 
-Results are accurate to within 2 ulp at quad precision; the conversion
-path Horner-evaluates the top three 64-bit words of the bigint in
-`__float128` arithmetic, feeding 192 input bits into a 113-bit
-mantissa.
+Each intermediate bigint is converted with exact 0.5-ULP IEEE 754
+round-to-nearest-even to the 113-bit binary128 significand, so final
+quad-precision results are accurate to within 1–2 ulp.
 
 ---
 
@@ -678,10 +677,10 @@ python -m pytest tests/python/
 ```python
 import wignernj
 
-# Integer 2*j form
-wignernj.wigner3j(2, 2, 0,  0, 0, 0)          # -1/sqrt(3) ≈ -0.5774
-wignernj.wigner6j(2, 2, 2,  2, 2, 2)
-wignernj.wigner9j(2, 2, 2,  2, 2, 2,  2, 2, 2)
+# Direct integer j/m form (no factor-of-2 encoding in Python)
+wignernj.wigner3j(1, 1, 0,  0, 0, 0)          # -1/sqrt(3) ≈ -0.5774
+wignernj.wigner6j(1, 1, 1,  1, 1, 1)          # 1/6
+wignernj.wigner9j(1, 1, 1,  1, 1, 1,  1, 1, 1)
 
 # Real half-integer form
 wignernj.wigner3j(0.5, 0.5, 1.0,  0.5, -0.5, 0.0)
@@ -692,26 +691,28 @@ wignernj.wigner3j(Fraction(1,2), Fraction(1,2), 1,
                 Fraction(1,2), Fraction(-1,2), 0)
 
 # Clebsch-Gordan, Racah W, Fano X, Gaunt
-wignernj.clebsch_gordan(1, 1,  1, -1,  2, 0)
-wignernj.racah_w(2, 2,  4,  2,  4, 4)
+wignernj.clebsch_gordan(0.5, 0.5,  0.5, -0.5,  1, 0)
+wignernj.racah_w(1, 1,  2,  1,  2, 2)
 wignernj.fano_x(1, 1, 2,  1, 1, 2,  2, 2, 4)
-wignernj.gaunt(4, 2,  4, -2,  4, 0)
+wignernj.gaunt(2, 1,  2, -1,  2, 0)
 ```
 
-The optional `precision=` keyword selects the output type:
+The optional `precision=` keyword selects the IEEE 754 precision used
+before returning a Python `float`:
 
 | Value | Type | Digits |
 |---|---|---|
-| `'float'` | 32-bit float | ~7 |
-| `'double'` | 64-bit double (default) | ~15 |
-| `'longdouble'` | 80/128-bit extended | ~18–33 |
+| `'float'` | 32-bit binary32 (promoted to Python `float`) | ~7 |
+| `'double'` | 64-bit binary64 (default) | ~15 |
 
 ```python
-wignernj.gaunt(2, 1,  2, -1,  2, 0, precision='longdouble')
+wignernj.gaunt(2, 1,  2, -1,  2, 0, precision='float')
 ```
 
 Returns `0.0` for selection-rule violations (not an error).
-Raises `ValueError` for non-half-integer arguments.
+Raises `ValueError` for non-half-integer or non-finite arguments,
+`TypeError` for `bool` or non-numeric arguments, and `OverflowError`
+for integers outside the C `int` twice-j range.
 
 ---
 
@@ -812,17 +813,16 @@ mis-factored, so `MAX_FACTORIAL_ARG` is set to `(smallest prime above
 PRIME_SIEVE_LIMIT) - 1`; for the default sieve limit, the next prime is 20021,
 giving `MAX_FACTORIAL_ARG = 20020`.
 
-The prime list (`g_primes`) and the prime-counting lookup table (`g_pi_table`)
-are hard-coded into the compiled library (~9 kB and ~40 kB respectively,
-totalling ~49 kB at the default sieve limit) rather than built at run time.
-`g_pi_table` doubles as the inverse-lookup index `prime_index_of()`, so the
-library does not ship a separate `g_prime_index` table.  This is a deliberate
-design choice: it means the library has **no caller-side initialization
-step**, is safely usable from concurrent threads with no initialization
-race, and lets the tables live in read-only program data.  The default
-sieve limit was chosen on a rule of thumb that ~50 kB is a reasonable
-upper bound for compile-time constant tables, while still admitting
-angular momenta well beyond what most application domains require.
+The prime list (`g_primes`), prime-counting lookup table (`g_pi_table`,
+covering `0..MAX_FACTORIAL_ARG`), and packed smallest-prime-factor table
+(`g_spf_pack`) are hard-coded into the compiled library (~9 kB, ~40 kB, and
+~80 kB respectively, totalling ~129 kB at the default sieve limit) rather than
+built at run time.  `g_pi_table` doubles as the inverse-lookup index
+`prime_index_of()`, so the library does not ship a separate `g_prime_index`
+table.  This is a deliberate design choice: it means the library has **no
+caller-side initialization step**, is safely usable from concurrent threads
+with no initialization race, and lets the tables live in read-only program
+data.
 
 The binding factorial argument in each coefficient is the triangle-coefficient
 denominator `(j1+j2+j3+1)!`.  The resulting default-build limits on the sum of
@@ -853,22 +853,21 @@ intermediate quantum number k adds another factor of O(j), so the *number* of
 sum terms is O(j) for 3j/6j and O(j²) for 9j.
 
 The intermediate bigints grow **linearly** in j, so each elementary bigint
-operation (`bigint_mul_u64`, `bigint_div_u64_exact`, `bigint_add` on the
-running accumulator) costs O(j).  The measured growth rates are ≈ 9.5·j bits
-for the 6j tuple and ≈ 40·j bits for the 9j tuple, both constant to three
-significant figures across j = 32…2048.  The linear growth comes from the
-outer triangle coefficients, where Δ² = (j!)³/(3j+1)! makes the j ln j terms
-cancel and leaves 3j log₂3 ≈ 4.75·j bits per Δ; in the 6j Racah sum the
-`(z+1)!` numerator makes every term integral, so the LCM denominator is
-exactly 1 and contributes nothing.  The 3j sum has no such numerator
-factorial, so its LCM denominator survives at Θ(j ln j) bits.
+operation (`bigint_mul_div_u64_exact`, `bigint_add` on the running
+accumulator) costs O(j).  The measured growth rates are ≤ 3·j bits for the
+3j Racah terms, ≈ 9.5·j bits for the 6j tuple, and ≈ 40·j bits for the 9j
+tuple, constant across j = 32…2048.  In the 6j Racah sum the `(s+1)!`
+numerator makes every term integral (`LCM == 1`), and in the 3j / Gaunt Racah
+sums the LCM denominator `L` divides `(j1+j2-j3)!(j1-j2+j3)!(-j1+j2+j3)!`
+so every scaled term `L / D_t` is bounded by a product of three binomial
+coefficients (≤ 2^(j1+j2+j3)) and folding `-2 * lcm_exp` into `outer` cancels
+the Θ(j ln j) Stirling terms identically before bigint materialisation.
 
 Combining the term count with the per-operation cost, the end-to-end cost per
 symbol is
 
-- **3j:** O(j² ln j), the log coming from the surviving LCM denominator; in
-  practice indistinguishable from O(j²) over the usable range
-- **6j, CG, Racah W, complex / real Gaunt:** O(j²)
+- **3j, 6j, CG, Racah W, complex / real Gaunt:** O(j²) (and O(j / log j) for
+  all-zero-m 3j / Gaunt via their closed-form paths)
 - **9j, Fano X:** O(j³) — O(j) values of k, each running three Racah sums of
   O(j) terms on Θ(j)-bit accumulators.  Fano X delegates to the 9j pipeline
   and inherits its cost exactly.
@@ -878,38 +877,37 @@ O(j)-bit, i.e. O(j^1.58) under the Karatsuba path, so they never dominate the
 Racah sums; this is why the effective exponent approaches 3 from below rather
 than sitting on it.
 
-Approximate wall-clock times on a single modern core, extrapolated with the
-exponents above from the benchmark data of the descriptor paper (which covers
-j = 1…200):
+Approximate wall-clock times on a single modern x86-64 P-core:
 
-| Symbol | j ~ 100 | j ~ 1000 | j ~ 5000 |
+| Symbol | j ~ 100 | j ~ 1000 | j ~ 4000–5000 |
 |---|---|---|---|
-| 3j | ~ 2 µs | ~ 0.1 ms | ~ 3 ms |
-| 6j | ~ 17 µs | ~ 1 ms | ~ 15 ms |
-| 9j | ~ 13 ms | ~ 10 s | ~ 20 min |
+| 3j | ~ 9 µs | ~ 0.15 ms | ~ 1.7–2.5 ms |
+| 6j | ~ 5.5 µs | ~ 0.76 ms | ~ 15–23 ms |
+| 9j | ~ 3 ms | ~ 1.5–2 s | ~ 3–5 min |
 
 The 9j is by far the most expensive, being a sum over O(j) intermediate k of
 three 6j-shaped Racah sums.  At the highest 9j angular momenta the prime table
-supports (j ~ 5000) a single evaluation takes on the order of tens of minutes.
+supports (j ~ 5000) a single evaluation takes on the order of a few minutes.
 
 Note that the *measured* log-log slopes below j ~ 200 are well under these
-asymptotic exponents (≈ 1.3 for 3j and 6j, ≈ 2.3 for 9j), because the bigints
+asymptotic exponents (≈ 1.3 for 3j and 6j, ≈ 2.2 for 9j), because the bigints
 are still only a handful of 64-bit words there and the O(j) per-operation
-factor has not fully engaged.  The asymptotic exponents are reached higher up:
-measuring j = 200 → 1000 gives slopes of 1.89 (3j), 1.85 (6j) and 2.98 (9j).
+factor has not fully engaged.  The asymptotic exponents are reached higher up
+(j = 200 → 4000).
 
 ### Argument type
 
-All C API arguments are plain `int`.  Angular momenta up to j = 6673
-correspond to `tj = 13346`, well within `INT_MAX`.  No overflow can occur in
-intermediate index calculations for inputs within the correctness range.
+All C API arguments are plain `int`.  Selection-rule arithmetic widens to
+64-bit `int64_t` internally so arbitrary negative or extreme `int` inputs
+(`INT_MIN`, `INT_MAX`) never trigger signed integer overflow.
 
 ### Thread safety
 
-`primes_init()` (called automatically on the first symbol evaluation) is not
-thread-safe: it writes global arrays on first call.  Call it explicitly once
-from the main thread before spawning workers, or accept the benign data race
-(writes are deterministic and idempotent).
+Every public function is fully thread-safe and reentrant with no caller-side
+initialization step: the prime and smallest-prime-factor tables live in
+read-only static data, and the Racah scratch workspace and factorial cache
+are stored in thread-local storage (falling back to per-call heap allocation
+when TLS is unavailable).
 
 ---
 

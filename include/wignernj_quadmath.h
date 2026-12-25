@@ -18,13 +18,11 @@
  * Condon--Shortley sign for Y_l^m, plain integer `l` for the
  * wignernj_real_ylm_in_complex_ylm family.
  *
- * The conversion from the exact prime-factorized result to __float128
- * combines the top three 64-bit words of the bigint with float128
- * arithmetic, giving 192 input bits for the 113-bit mantissa.  The
- * 79 unused input bits cover all but the most pathological tied-half-ulp
- * cases.  Results are correct to within 2 ulps in the worst case (the
- * verification harness asserts agreement within this tolerance against
- * the MPFR back-end at precision 113).
+ * Each intermediate bigint is converted to __float128 with exact
+ * 0.5-ULP IEEE 754 round-to-nearest-even across the full 113-bit
+ * binary128 significand (via extract_mantissa_128 on the in-tree
+ * backend and 113-bit MPFR MPFR_RNDN on the FLINT backend), yielding
+ * final symbol values accurate to within 1--2 ulps.
  */
 #ifndef WIGNERNJ_QUADMATH_H
 #define WIGNERNJ_QUADMATH_H
@@ -38,8 +36,8 @@
  * at all (and WIGNERNJ_BUILD_QUADMATH is gated off on MSVC).  The C++ branch
  * exposes a layout-compatible struct so the C-side declaration
  * parses in C++ TUs; C++ consumers should go through the
- * `wignernj::real_ylm_in_complex_ylm<__float128>(...)` template overload
- * in wignernj.hpp. */
+ * `wignernj::real_ylm_in_complex_ylm(l, C)` / `real_ylm_in_complex_ylm_q(l)`
+ * overloads in wignernj_quadmath.hpp. */
 #ifndef __cplusplus
 typedef __complex128 wignernj_cfloat128_t;
 #else

@@ -104,7 +104,7 @@ half-integer arguments:
   module wrappers** (`w3j`, `w6j`, …) accept `j` as a real number;
   the implementation doubles it internally and forwards to the C
   API.  Non-half-integer real arguments raise `std::invalid_argument`
-  in C++ and are reduced to the nearest half-integer in Fortran.
+  in C++ and print a diagnostic to stderr and return `0` in Fortran.
 * **Python wrapper** accepts integers, floats, or `fractions.Fraction`
   objects directly.  `wignernj.wigner3j(0.5, 0.5, 1, 0.5, -0.5, 0)`
   returns `1/√6`.

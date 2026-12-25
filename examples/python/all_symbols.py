@@ -11,8 +11,7 @@ computed value disagrees with its reference by more than 1e-14.
 The Python wrapper accepts angular-momentum arguments directly as
 integers, floats (half-integers), or ``fractions.Fraction`` objects;
 no factor-of-two encoding is needed.  An optional ``precision=``
-keyword selects ``'float'``, ``'double'`` (default), or ``'longdouble'``
-output.
+keyword selects ``'float'`` or ``'double'`` (default) output.
 
 Run (against an installed ``wignernj`` package):
 

@@ -421,8 +421,8 @@ endif()
 #      needed here.
 #
 # The Python API is identical between the two paths; the
-# `precision='float'|'double'|'longdouble'` keyword still selects the
-# C precision regardless of how `_wignernj.so` was built.  The CMake
+# `precision='float'|'double'` keyword selects the C evaluation
+# precision regardless of how `_wignernj.so` was built.  The CMake
 # path additionally installs `_wignernj.so` plus `wignernj/__init__.py`
 # under `Python3_SITEARCH`, so the resulting RPM (or other distro
 # package) can register a `python3-wignernj` namespace package out of
