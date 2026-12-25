@@ -141,6 +141,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Use through `add_subdirectory()`.**  The tests and examples took the
   include directory and `PYTHONPATH` from the parent project; they now
   use libwignernj's own directories.
+- **6j special value in `docs/reference.md`.**  The formula for a zero
+  argument had its columns mixed up and lacked `j12` in the phase, which
+  is `(-1)^(j1+j2+j12)`.  The library itself was correct.
+- **Remaining accuracy claims.**  The Python docstrings of `wigner3j`,
+  `wigner6j`, `wigner9j`, and `gaunt` said "correctly rounded", and
+  `wignernj_quadmath.h` said "1--2 ulps"; both now say "within a few
+  ulp".  The docstrings also list the `OverflowError` and `MemoryError`
+  cases.
 
 ### Changed
 - **Citation updated to the published journal reference.**  The

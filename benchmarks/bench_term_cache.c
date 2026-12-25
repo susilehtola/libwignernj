@@ -1,4 +1,7 @@
-/* Quick microbench for the cached-term Racah-sum change.
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2026 Susi Lehtola
+ *
+ * Quick microbench for the cached-term Racah-sum change.
  * Build:  gcc -O3 -I include -I src benchmarks/bench_term_cache.c \
  *             build/libwignernj.a -o bench_term_cache
  * Run:    ./bench_term_cache

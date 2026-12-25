@@ -15,8 +15,8 @@
  * rnd is the MPFR rounding mode applied to each elementary operation.
  *
  * Phase conventions: identical to the floating-point API; see the header
- * comment of wignernj.h.  In short, 3j/6j/9j/CG/Racah W are convention-free
- * SU(2) algebraic objects (CG signs use Condon–Shortley); Gaunt, real-Gaunt
+ * comment of wignernj.h.  In short, 3j/6j/9j/CG/Racah W/Fano X are
+ * convention-free SU(2) algebraic objects (CG signs use Condon–Shortley); Gaunt, real-Gaunt
  * and the real ↔ complex Y_lm basis-overlap matrix assume the
  * Condon–Shortley phase for Y_l^m.
  *

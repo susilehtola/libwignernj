@@ -153,8 +153,8 @@ integer sum:
 **Special value:**
 
 ```
-{ j1  j2   0  }  =  (−1)^(j1+j2) / sqrt[(2j1+1)(2j2+1)]   (if j1, j2 satisfy triangle)
-{ j2  j1  j12 }     (for all allowed j12)
+{ j1  j1   0  }  =  (−1)^(j1+j2+j12) / sqrt[(2j1+1)(2j2+1)]
+{ j2  j2  j12 }     (if j1, j2, j12 satisfy the triangle condition)
 ```
 
 ---

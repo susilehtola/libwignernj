@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Susi Lehtola
  *
  * CPython extension module for libwignernj.
- * Exposes wigner3j, wigner6j, wigner9j, clebsch_gordan, racah_w, fano_x, gaunt.
+ * Exposes wigner3j, wigner6j, wigner9j, clebsch_gordan, racah_w, fano_x, gaunt,
+ * gaunt_real, real_ylm_in_complex_ylm.
  *
  * Each function accepts integer, float (half-integer), or fractions.Fraction
  * arguments.  An optional keyword argument precision={'float','double'}
@@ -197,17 +198,20 @@ static const char wigner3j_doc[] =
     "Returns\n"
     "-------\n"
     "float\n"
-    "    The 3j symbol, correctly rounded to the chosen precision.\n"
+    "    The 3j symbol, accurate to within a few ulp of the\n"
+    "    chosen precision.\n"
     "    Returns 0.0 silently if any selection rule is violated; this\n"
     "    is not an error condition.\n"
     "\n"
     "Raises\n"
     "------\n"
     "ValueError\n"
-    "    If any argument is not a half-integer, or if `precision` is\n"
-    "    not one of 'float', 'double'.\n"
+    "    If any argument is not a half-integer or is NaN or infinite,\n"
+    "    or if `precision` is not one of 'float', 'double'.\n"
     "TypeError\n"
-    "    If any argument is not int, float, or Fraction.\n"
+    "    If any argument is not int, float, or Fraction, or is a bool.\n"
+    "OverflowError\n"
+    "    If twice any argument does not fit in a C int.\n"
     "\n"
     "Notes\n"
     "-----\n"
@@ -273,7 +277,8 @@ static const char wigner6j_doc[] =
     "Returns\n"
     "-------\n"
     "float\n"
-    "    The 6j symbol, correctly rounded to the chosen precision.\n"
+    "    The 6j symbol, accurate to within a few ulp of the\n"
+    "    chosen precision.\n"
     "    Returns 0.0 silently if any triangle condition is violated.\n"
     "\n"
     "Examples\n"
@@ -335,7 +340,8 @@ static const char wigner9j_doc[] =
     "Returns\n"
     "-------\n"
     "float\n"
-    "    The 9j symbol, correctly rounded to the chosen precision.\n"
+    "    The 9j symbol, accurate to within a few ulp of the\n"
+    "    chosen precision.\n"
     "    Returns 0.0 silently if any selection rule is violated.\n"
     "\n"
     "Examples\n"
@@ -586,8 +592,9 @@ static const char gaunt_doc[] =
     "Returns\n"
     "-------\n"
     "float\n"
-    "    The Gaunt coefficient, correctly rounded.  Returns 0.0\n"
-    "    silently if any selection rule is violated.\n"
+    "    The Gaunt coefficient, accurate to within a few ulp of the\n"
+    "    chosen precision.  Returns 0.0 silently if any selection rule\n"
+    "    is violated.\n"
     "\n"
     "Examples\n"
     "--------\n"
@@ -738,6 +745,10 @@ static const char real_ylm_in_complex_ylm_doc[] =
     "    keywords.\n"
     "TypeError\n"
     "    If l is not an integer.\n"
+    "OverflowError\n"
+    "    If 2*l + 1 does not fit in a C int.\n"
+    "MemoryError\n"
+    "    If the (2l+1) x (2l+1) matrix cannot be allocated.\n"
     "\n"
     "Examples\n"
     "--------\n"
