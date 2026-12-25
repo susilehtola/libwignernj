@@ -41,7 +41,8 @@
 #include "primes.h"
 #include "scratch.h"
 #include "wignernj.h"
-#include <stdlib.h>      /* abs */
+#include <stdint.h>
+#include <string.h>
 #include <math.h>        /* sqrtf, sqrt, sqrtl, acosl */
 
 #ifndef M_PI
@@ -89,13 +90,29 @@ static void gaunt_finish_mpfr(mpfr_t rop, mpfr_rnd_t rnd)
 }
 #endif
 
+static int gaunt_triangle_ok(int ta, int tb, int tc)
+{
+    int64_t a = ta, b = tb, c = tc;
+    int64_t diff;
+    if (a < 0 || b < 0 || c < 0) return 0;
+    if ((a + b + c) & 1) return 0;
+    diff = (a >= b) ? (a - b) : (b - a);
+    if (c < diff || c > a + b) return 0;
+    return 1;
+}
+
 static int gaunt_selection_rules(int tl1, int tm1, int tl2, int tm2,
                                   int tl3, int tm3)
 {
-    if (tm1 + tm2 + tm3 != 0)                          return 0;
-    if (abs(tm1) > tl1 || abs(tm2) > tl2 || abs(tm3) > tl3) return 0;
-    if ((tl1 + tl2 + tl3) & 1)                         return 0;
-    if (tl3 < abs(tl1 - tl2) || tl3 > tl1 + tl2)      return 0;
+    /* All orbital l and m must be integers (tl = 2*l, tm = 2*m even). */
+    if ((tl1 | tl2 | tl3 | tm1 | tm2 | tm3) & 1) return 0;
+    if (!gaunt_triangle_ok(tl1, tl2, tl3))       return 0;
+    /* Parity selection rule: l1 + l2 + l3 must be even (2*(l1+l2+l3) % 4 == 0). */
+    if (((int64_t)tl1 + tl2 + tl3) & 2)          return 0;
+    if ((int64_t)tm1 + tm2 + tm3 != 0)           return 0;
+    if (tm1 < -tl1 || tm1 > tl1 ||
+        tm2 < -tl2 || tm2 > tl2 ||
+        tm3 < -tl3 || tm3 > tl3)                 return 0;
     return 1;
 }
 
@@ -119,7 +136,7 @@ static void gaunt_racah_bounds(int tj1, int tj2, int tj3, int tm1, int tm2,
 }
 
 /*
- * Racah integer sum for 3j(j1,j2,j3; m1,m2,m3), no outer sqrt factor.
+ * Racah integer sum for general-m 3j(j1,j2,j3; m1,m2,m3), no outer sqrt factor.
  * Fills sum_out (LCM-scaled magnitude), sum_sign_out, lcm_exp[0..*lcm_max_io)
  * and the new *lcm_max_io upper bound.  lcm_exp must be zeroed by the caller.
  */
@@ -127,72 +144,14 @@ static void gaunt_3j_racah_sum(int tj1, int tj2, int tj3,
                                 int tm1, int tm2,
                                 bigint_t *sum_out, int *sum_sign_out,
                                 int *lcm_exp, int *lcm_max_io,
+                                pfrac_t *term0, pfrac_t *cur,
                                 bigint_t *sum_pos, bigint_t *sum_neg,
                                 bigint_t *scaled,
-                                wignernj_scratch_t *scratch,
                                 bigint_ws_t *ws)
 {
-    int s, s_min, s_max, pi;
+    int s, s_min, s_max;
     int lcm_max = 0;
-    pfrac_t *term;
-
-    /* Closed-form fast path for the (j1 j2 j3; 0 0 0) sub-sum that
-     * gaunt_exact requests once per call.  Substituting m=0 into the
-     * Racah single sum collapses it to the closed rational
-     *   S_3j(0,0,0) = (-1)^(g - j1 + j2)
-     *               * g! / [j1! j2! j3! (g-j1)! (g-j2)! (g-j3)!]
-     * with g = (j1+j2+j3)/2 (the symbol vanishes when 2g = j1+j2+j3
-     * is odd).  The exponent of each prime in this rational is
-     * computed once and split between lcm_exp[] (the negative-
-     * exponent / denominator part that the caller folds into D_int)
-     * and sum_out (the positive-exponent / numerator part that goes
-     * into the running Σ), exactly as gaunt_exact does for the
-     * full-Racah-loop output of this routine.  Skips the entire
-     * Pass-1/Pass-2 loop below. */
-    if (tm1 == 0 && tm2 == 0) {
-        int j1 = tj1 / 2, j2 = tj2 / 2, j3 = tj3 / 2;
-        int L = j1 + j2 + j3;
-        if (L & 1) {
-            bigint_set_zero(sum_out);
-            *sum_sign_out = 1;
-            *lcm_max_io = 0;
-            return;
-        }
-        int g = L / 2;
-        pfrac_t *closed = &scratch->pfracs[1];
-        pfrac_zero(closed);
-        pfrac_mul_factorial(closed, g);
-        pfrac_div_factorial(closed, j1);
-        pfrac_div_factorial(closed, j2);
-        pfrac_div_factorial(closed, j3);
-        pfrac_div_factorial(closed, g - j1);
-        pfrac_div_factorial(closed, g - j2);
-        pfrac_div_factorial(closed, g - j3);
-
-        /* Split the signed prime exponents into denominator
-         * (lcm_exp[]) and numerator (the entries that survive in
-         * `closed` after the negative ones are zeroed); then update
-         * lcm_max to reflect the highest prime touched and
-         * materialise the numerator into sum_out. */
-        int lcm_max_local = 0;
-        for (pi = 0; pi < closed->max_idx; pi++) {
-            int e = closed->exp[pi];
-            if (e < 0) {
-                int neg = -e;
-                if (neg > lcm_exp[pi]) lcm_exp[pi] = neg;
-                closed->exp[pi] = 0;
-                if (pi + 1 > lcm_max_local) lcm_max_local = pi + 1;
-            } else if (e > 0) {
-                if (pi + 1 > lcm_max_local) lcm_max_local = pi + 1;
-            }
-        }
-        bigint_set_u64(sum_out, 1);
-        pfrac_bigint_mul_prime_pow_array(sum_out,
-                                          closed->exp, closed->max_idx, ws);
-        *sum_sign_out = ((g - j1 + j2) & 1) ? -1 : 1;
-        *lcm_max_io = lcm_max_local;
-        return;
-    }
+    int ia, ib, ic, id, ie;
 
     gaunt_racah_bounds(tj1, tj2, tj3, tm1, tm2, &s_min, &s_max);
 
@@ -203,92 +162,69 @@ static void gaunt_3j_racah_sum(int tj1, int tj2, int tj3,
         return;
     }
 
-    bigint_set_zero(sum_pos);
-    bigint_set_zero(sum_neg);
+    ia = (tj1 + tj2 - tj3) / 2;
+    ib = (tj1 - tm1) / 2;
+    ic = (tj2 + tm2) / 2;
+    id = (tj3 - tj2 + tm1) / 2;
+    ie = (tj3 - tj1 - tm2) / 2;
 
-    /* Pass 1: build each term pfrac, fold into LCM.  Pass 2 uses the
-     * incremental ratio recurrence and only consults the pfrac cache
-     * once (as a seed for s = s_min), so two slots suffice: slot 0
-     * holds the s_min term and slot 1 is a single rolling scratch
-     * reused for every s > s_min.  The first iteration is peeled
-     * explicitly so the inner loop's term pointer is loop-invariant
-     * (a conditional `term = &scratch->terms[s == s_min ? 0 : 1]`
-     * inside the loop body measurably regressed small-j calls on the
-     * x86-64 divq backend, where per-call overhead is otherwise
-     * minimal). */
-    wignernj_scratch_terms_reserve(scratch, 2);
+    /* Seed denominator pfrac D_{s_min}. */
+    pfrac_zero(term0);
+    pfrac_mul_factorial(term0, s_min);
+    pfrac_mul_factorial(term0, ia - s_min);
+    pfrac_mul_factorial(term0, ib - s_min);
+    pfrac_mul_factorial(term0, ic - s_min);
+    pfrac_mul_factorial(term0, id + s_min);
+    pfrac_mul_factorial(term0, ie + s_min);
 
-    /* Peeled iteration s = s_min, written to slot 0 (Pass-2 seed). */
-    term = &scratch->terms[0];
-    pfrac_zero(term);
-    pfrac_mul_factorial(term, s_min);
-    pfrac_mul_factorial(term, (tj1 + tj2 - tj3) / 2 - s_min);
-    pfrac_mul_factorial(term, (tj1 - tm1) / 2 - s_min);
-    pfrac_mul_factorial(term, (tj2 + tm2) / 2 - s_min);
-    pfrac_mul_factorial(term, (tj3 - tj2 + tm1) / 2 + s_min);
-    pfrac_mul_factorial(term, (tj3 - tj1 - tm2) / 2 + s_min);
-    for (pi = 0; pi < term->max_idx; pi++) {
-        if (term->exp[pi] > lcm_exp[pi]) lcm_exp[pi] = term->exp[pi];
+    lcm_max = term0->max_idx;
+    if (lcm_max > 0)
+        memcpy(lcm_exp, term0->exp, (size_t)lcm_max * sizeof(int));
+
+    if (s_min == s_max) {
+        bigint_set_u64(sum_out, 1);
+        *sum_sign_out = (s_min & 1) ? -1 : 1;
+        *lcm_max_io = lcm_max;
+        return;
     }
-    if (term->max_idx > lcm_max) lcm_max = term->max_idx;
 
-    /* Remaining iterations s = s_min+1 .. s_max, all overwriting slot 1. */
-    term = &scratch->terms[1];
-    for (s = s_min + 1; s <= s_max; s++) {
-        pfrac_zero(term);
-        pfrac_mul_factorial(term, s);
-        pfrac_mul_factorial(term, (tj1 + tj2 - tj3) / 2 - s);
-        pfrac_mul_factorial(term, (tj1 - tm1) / 2 - s);
-        pfrac_mul_factorial(term, (tj2 + tm2) / 2 - s);
-        pfrac_mul_factorial(term, (tj3 - tj2 + tm1) / 2 + s);
-        pfrac_mul_factorial(term, (tj3 - tj1 - tm2) / 2 + s);
-        for (pi = 0; pi < term->max_idx; pi++) {
-            if (term->exp[pi] > lcm_exp[pi]) lcm_exp[pi] = term->exp[pi];
+    /* Pass 1: sparse SPF walk of v_p(D_s) to find LCM. */
+    pfrac_copy(cur, term0);
+    lcm_max = (int)g_pi_table[(tj1 + tj2 + tj3) / 2];
+    {
+        int * restrict c_exp = cur->exp;
+        int * restrict l_exp = lcm_exp;
+        for (s = s_min; s < s_max; s++) {
+            pfrac_spf_dec(c_exp, ia - s);
+            pfrac_spf_dec(c_exp, ib - s);
+            pfrac_spf_dec(c_exp, ic - s);
+            pfrac_spf_inc_lcm(c_exp, l_exp, s + 1);
+            pfrac_spf_inc_lcm(c_exp, l_exp, id + s + 1);
+            pfrac_spf_inc_lcm(c_exp, l_exp, ie + s + 1);
         }
-        if (term->max_idx > lcm_max) lcm_max = term->max_idx;
     }
+    if (lcm_max > cur->max_idx) cur->max_idx = lcm_max;
 
-    /* Pass 2: incremental walk of LCM-scaled term values, mirroring the
-     * 3j Pass 2 in wigner3j.c.  The Gaunt 3j Racah denominator
-     *   D_s = s! · (a-s)! · (b-s)! · (c-s)! · (d+s)! · (e+s)!
-     * with
-     *   a = (tj1+tj2-tj3)/2,  b = (tj1-tm1)/2,  c = (tj2+tm2)/2,
-     *   d = (tj3-tj2+tm1)/2,  e = (tj3-tj1-tm2)/2,
-     * is structurally identical to the 3j case, so the same triple-
-     * product ratio recurrence
-     *   scaled_{s+1} · (s+1)(d+s+1)(e+s+1) = scaled_s · (a-s)(b-s)(c-s)
-     * applies, with the same MAX_FACTORIAL_ARG ≤ 2642245 safe range
-     * for the batched uint64 mul/div primitives.  See wigner3j.c for
-     * the full derivation. */
+    /* Pass 2: incremental walk via fused bigint_mul_div_u64_exact. */
 #if MAX_FACTORIAL_ARG > 2642245
 #error "MAX_FACTORIAL_ARG too large for batched Gaunt-Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller --limit, or replace the batched mul/div in this loop with six single-factor calls"
 #endif
+    bigint_set_zero(sum_pos);
+    bigint_set_zero(sum_neg);
     {
-        uint64_t a = (uint64_t)((tj1 + tj2 - tj3) / 2);
-        uint64_t b = (uint64_t)((tj1 - tm1) / 2);
-        uint64_t c = (uint64_t)((tj2 + tm2) / 2);
-        uint64_t d = (uint64_t)((tj3 - tj2 + tm1) / 2);
-        uint64_t e = (uint64_t)((tj3 - tj1 - tm2) / 2);
+        uint64_t a = (uint64_t)ia, b = (uint64_t)ib, c = (uint64_t)ic;
+        uint64_t d = (uint64_t)id, e = (uint64_t)ie;
 
-        /* Seed: scaled_{s_min} = LCM/D_{s_min} via the prime-power
-         * helper, using the cached pfrac for the first term.  This is
-         * the only call to that helper per gaunt_3j_racah_sum; every
-         * subsequent term is reached by ratio update below. */
-        pfrac_lcm_scaled_product(scaled, lcm_exp, scratch->terms[0].exp, -1,
+        pfrac_lcm_scaled_product(scaled, lcm_exp, term0->exp, -1,
                                   lcm_max, ws);
         if ((s_min & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
         else                  bigint_add(sum_neg, sum_neg, scaled);
 
-        /* Step s -> s+1.  At s = s_max we stop without applying the
-         * ratio: a-s would be 0 there (one of the upper-bound factors
-         * is zero by the s_max definition), and the next scaled is 0
-         * by the well-defined limit, but we never need it. */
         for (s = s_min; s < s_max; s++) {
             uint64_t us  = (uint64_t)s;
             uint64_t num = (a - us) * (b - us) * (c - us);
             uint64_t den = (us + 1) * (d + us + 1) * (e + us + 1);
-            bigint_mul_u64(scaled, scaled, num);
-            bigint_div_u64(scaled, scaled, den);
+            bigint_mul_div_u64_exact(scaled, num, den);
 
             if (((s + 1) & 1) == 0) bigint_add(sum_pos, sum_pos, scaled);
             else                    bigint_add(sum_neg, sum_neg, scaled);
@@ -305,21 +241,24 @@ static void gaunt_3j_racah_sum(int tj1, int tj2, int tj3,
  * Fills *out such that G(l1,m1,l2,m2,l3,m3)
  *   = wignernj_exact_to_T(out) / sqrt(π).
  *
- * When is_zero is set, the Gaunt coefficient is zero and no further work
- * need be done.
+ * Uses the exact closed form (l1 l2 l3; 0 0 0) = (-1)^g * Δ(l1,l2,l3) * M_0
+ * with integer multinomial M_0 = g! / [(g-l1)!(g-l2)!(g-l3)!], g = (l1+l2+l3)/2.
+ * Folding M_0 directly into the outer pfrac cancels (l1!l2!l3!) algebraically
+ * and eliminates both the first Racah sum and the big×big sum0*summ product.
+ * When m1 == m2 == m3 == 0, both 3j factors equal (-1)^g * Δ * M_0, so no
+ * Racah sum is needed at all.
  */
 static void gaunt_exact(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3,
                          wignernj_exact_t *out)
 {
-    int pi;
+    int l1, l2, l3, m3, g;
     wignernj_scratch_t *scratch;
     bigint_ws_t *ws;
-    pfrac_t  *outer;
-    int      *lcm0, *lcmm;
-    bigint_t *sum0, *summ, *sum_pos, *sum_neg, *scaled;
-    int ss0, ssm;
+    pfrac_t  *outer, *term0, *cur;
+    int      *lcmm;
+    bigint_t *sum_pos, *sum_neg, *scaled;
     size_t mw, mw_prod;
-    int lcm0_max, lcmm_max;
+    int lcmm_max = 0;
 
     wignernj_exact_reset(out);
 
@@ -327,107 +266,133 @@ static void gaunt_exact(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3,
         out->is_zero = 1;
         return;
     }
+    if (tl1 > 2 * MAX_FACTORIAL_ARG || tl2 > 2 * MAX_FACTORIAL_ARG ||
+        tl3 > 2 * MAX_FACTORIAL_ARG)
+        pfrac_check_factorial_limit(MAX_FACTORIAL_ARG + 1);
 
-    /* Phase = (-1)^m3 */
-    out->sign = (((tm3 / 2) & 1) == 0) ? 1 : -1;
+    l1 = tl1 / 2;
+    l2 = tl2 / 2;
+    l3 = tl3 / 2;
+    m3 = tm3 / 2;
+    g  = (l1 + l2 + l3) / 2;
 
-    /* Largest factorial argument bounded by (tl1+tl2+tl3)/2 + 1.  The
-     * combined outer pfrac and the cross product of the two Racah sums
-     * push the largest bigint to ~2x that, so allocate accordingly. */
     mw      = bigint_words_for_factorial((tl1 + tl2 + tl3) / 2 + 5);
     mw_prod = 2 * mw;
 
-    /* Acquire the thread's cached scratch.  Gaunt uses 5 bigints
-     * (sum0, summ + sum_pos/sum_neg/scaled inside the inner Racah
-     * sum), 1 pfrac (outer; the per-term pfracs live in the cached
-     * terms array), and 2 lcm arrays (lcm0, lcmm). */
     scratch  = wignernj_scratch_acquire();
     ws       = &scratch->ws;
     outer    = &scratch->pfracs[0];
-    lcm0     =  scratch->lcm_exp[0];
-    lcmm     =  scratch->lcm_exp[1];
-    sum0     = &scratch->bigints[0];
-    summ     = &scratch->bigints[1];
-    sum_pos  = &scratch->bigints[2];
-    sum_neg  = &scratch->bigints[3];
-    scaled   = &scratch->bigints[4];
+    term0    = &scratch->pfracs[1];
+    cur      = &scratch->pfracs[2];
+    lcmm     =  scratch->lcm_exp[0];
+    sum_pos  = &scratch->bigints[0];
+    sum_neg  = &scratch->bigints[1];
+    scaled   = &scratch->bigints[2];
 
     bigint_ws_reserve(ws, mw_prod);
     pfrac_zero(outer);
-    wignernj_scratch_lcm_clear(scratch, 0);
-    wignernj_scratch_lcm_clear(scratch, 1);
-    bigint_set_zero(sum0);    bigint_reserve(sum0,    mw);
-    bigint_set_zero(summ);    bigint_reserve(summ,    mw);
-    bigint_set_zero(sum_pos); bigint_reserve(sum_pos, mw);
-    bigint_set_zero(sum_neg); bigint_reserve(sum_neg, mw);
-    bigint_set_zero(scaled);  bigint_reserve(scaled,  mw);
 
-    /*
-     * Combined outer pfrac (argument under the outer sqrt, without π):
-     *
-     *   [Δ(l1,l2,l3)]²:
-     *     each factor contributes (l1+l2-l3)!(l1-l2+l3)!(-l1+l2+l3)! / (l1+l2+l3+1)!
-     *     called twice → all exponents even → folds entirely into int_num/int_den
-     *
-     *   m=0 factor:  (l1!)²(l2!)²(l3!)²
-     *
-     *   general-m factor: (l1+m1)!(l1-m1)!(l2+m2)!(l2-m2)!(l3+m3)!(l3-m3)!
-     *
-     *   normalization: (2l1+1)(2l2+1)(2l3+1)/4
-     */
+    /* Δ^4(l1,l2,l3) under sqrt -> Δ^2(l1,l2,l3) outside sqrt */
+    pfrac_add_factorial_scaled(outer, l1 + l2 - l3, 2);
+    pfrac_add_factorial_scaled(outer, l1 - l2 + l3, 2);
+    pfrac_add_factorial_scaled(outer, -l1 + l2 + l3, 2);
+    pfrac_add_factorial_scaled(outer, l1 + l2 + l3 + 1, -2);
 
-    /* Δ(l1,l2,l3) — first copy */
-    pfrac_mul_factorial(outer, (tl1 + tl2 - tl3) / 2);
-    pfrac_mul_factorial(outer, (tl1 - tl2 + tl3) / 2);
-    pfrac_mul_factorial(outer, (-tl1 + tl2 + tl3) / 2);
-    pfrac_div_factorial(outer, (tl1 + tl2 + tl3) / 2 + 1);
-    /* Δ(l1,l2,l3) — second copy (makes [Δ]² rational) */
-    pfrac_mul_factorial(outer, (tl1 + tl2 - tl3) / 2);
-    pfrac_mul_factorial(outer, (tl1 - tl2 + tl3) / 2);
-    pfrac_mul_factorial(outer, (-tl1 + tl2 + tl3) / 2);
-    pfrac_div_factorial(outer, (tl1 + tl2 + tl3) / 2 + 1);
+    if (tm1 == 0 && tm2 == 0) {
+        /* m=(0,0,0): product of two identical closed-form 3j symbols -> M_0^2
+         * outside sqrt (M_0^4 under sqrt), strictly positive phase. */
+        pfrac_add_factorial_scaled(outer, g,       4);
+        pfrac_add_factorial_scaled(outer, g - l1, -4);
+        pfrac_add_factorial_scaled(outer, g - l2, -4);
+        pfrac_add_factorial_scaled(outer, g - l3, -4);
 
-    /* (l1!)²(l2!)²(l3!)² from the m=0 3j */
-    pfrac_mul_factorial(outer, tl1 / 2); pfrac_mul_factorial(outer, tl1 / 2);
-    pfrac_mul_factorial(outer, tl2 / 2); pfrac_mul_factorial(outer, tl2 / 2);
-    pfrac_mul_factorial(outer, tl3 / 2); pfrac_mul_factorial(outer, tl3 / 2);
+        pfrac_mul_int(outer, tl1 + 1);
+        pfrac_mul_int(outer, tl2 + 1);
+        pfrac_mul_int(outer, tl3 + 1);
+        outer->exp[0] -= 2;
+        if (outer->max_idx < 1) outer->max_idx = 1;
 
-    /* (l1+m1)!(l1-m1)!(l2+m2)!(l2-m2)!(l3+m3)!(l3-m3)! from the general-m 3j */
-    pfrac_mul_factorial(outer, (tl1 + tm1) / 2);
-    pfrac_mul_factorial(outer, (tl1 - tm1) / 2);
-    pfrac_mul_factorial(outer, (tl2 + tm2) / 2);
-    pfrac_mul_factorial(outer, (tl2 - tm2) / 2);
-    pfrac_mul_factorial(outer, (tl3 + tm3) / 2);
-    pfrac_mul_factorial(outer, (tl3 - tm3) / 2);
+        out->sign     = 1;
+        out->sum_sign = 1;
+        bigint_reserve(&out->sum, 1);
+        bigint_set_u64(&out->sum, 1);
 
-    /* (2l1+1)(2l2+1)(2l3+1) / 4 : integer factors folded in via prime factorization.
-     * g_primes[0] = 2, so subtracting 2 from exp[0] divides by 4 = 2².
-     * Bump max_idx so the manual write to exp[0] is visible to
-     * pfrac_to_sqrt_rational's max_idx-bounded sweep. */
+        bigint_reserve(&out->int_num,  mw_prod);
+        bigint_reserve(&out->int_den,  mw_prod);
+        bigint_reserve(&out->sqrt_num, mw_prod);
+        bigint_reserve(&out->sqrt_den, mw_prod);
+        bigint_set_u64(&out->int_num,  1);
+        bigint_set_u64(&out->int_den,  1);
+        bigint_set_u64(&out->sqrt_num, 1);
+        bigint_set_u64(&out->sqrt_den, 1);
+        pfrac_to_sqrt_rational_ws(outer, &out->int_num, &out->int_den,
+                                  &out->sqrt_num, &out->sqrt_den, ws);
+        wignernj_scratch_relinquish(scratch);
+        return;
+    }
+
+    /* General m != (0,0,0): fold M_0^2 from the m=0 3j into outer, plus
+     * the (l_i ± m_i)! factorials from the general-m 3j. */
+    out->sign = (((g + l1 - l2 - m3) & 1) == 0) ? 1 : -1;
+
+    pfrac_add_factorial_scaled(outer, g,       2);
+    pfrac_add_factorial_scaled(outer, g - l1, -2);
+    pfrac_add_factorial_scaled(outer, g - l2, -2);
+    pfrac_add_factorial_scaled(outer, g - l3, -2);
+
+    if (tm1 == 0) {
+        pfrac_add_factorial_scaled(outer, l1, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tl1 + tm1) / 2);
+        pfrac_mul_factorial(outer, (tl1 - tm1) / 2);
+    }
+    if (tm2 == 0) {
+        pfrac_add_factorial_scaled(outer, l2, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tl2 + tm2) / 2);
+        pfrac_mul_factorial(outer, (tl2 - tm2) / 2);
+    }
+    if (tm3 == 0) {
+        pfrac_add_factorial_scaled(outer, l3, 2);
+    } else {
+        pfrac_mul_factorial(outer, (tl3 + tm3) / 2);
+        pfrac_mul_factorial(outer, (tl3 - tm3) / 2);
+    }
+
     pfrac_mul_int(outer, tl1 + 1);
     pfrac_mul_int(outer, tl2 + 1);
     pfrac_mul_int(outer, tl3 + 1);
     outer->exp[0] -= 2;
     if (outer->max_idx < 1) outer->max_idx = 1;
 
-    /* Racah integer sums for both 3j symbols */
-    lcm0_max = 0;
-    lcmm_max = 0;
+    wignernj_scratch_lcm_clear(scratch, 0);
+    bigint_reserve(sum_pos,   mw);
+    bigint_reserve(sum_neg,   mw);
+    bigint_reserve(scaled,    mw);
+    bigint_reserve(&out->sum, mw);
 
-    gaunt_3j_racah_sum(tl1, tl2, tl3, 0, 0, sum0, &ss0, lcm0, &lcm0_max,
-                       sum_pos, sum_neg, scaled, scratch, ws);
-    if (bigint_is_zero(sum0)) { out->is_zero = 1; goto cleanup; }
+    gaunt_3j_racah_sum(tl1, tl2, tl3, tm1, tm2,
+                       &out->sum, &out->sum_sign, lcmm, &lcmm_max,
+                       term0, cur, sum_pos, sum_neg, scaled, ws);
+    wignernj_scratch_lcm_dirty(scratch, 0, lcmm_max);
 
-    gaunt_3j_racah_sum(tl1, tl2, tl3, tm1, tm2, summ, &ssm, lcmm, &lcmm_max,
-                       sum_pos, sum_neg, scaled, scratch, ws);
-    if (bigint_is_zero(summ)) { out->is_zero = 1; goto cleanup; }
+    if (bigint_is_zero(&out->sum)) {
+        out->is_zero = 1;
+        wignernj_scratch_relinquish(scratch);
+        return;
+    }
 
-    /* Product of the two Racah sums */
-    bigint_reserve(&out->sum, mw_prod);
-    bigint_mul_ws(&out->sum, sum0, summ, ws);
-    out->sum_sign = ss0 * ssm;
+    /* Fold lcmm^{-1} into outer (subtract 2*lcmm) before bigint materialisation
+     * so common factorial primes cancel in pfrac space. */
+    {
+        int pi;
+        int * restrict o_exp = outer->exp;
+        const int * restrict l_exp = lcmm;
+        for (pi = 0; pi < lcmm_max; pi++)
+            o_exp[pi] -= 2 * l_exp[pi];
+        if (lcmm_max > outer->max_idx) outer->max_idx = lcmm_max;
+    }
 
-    /* Convert outer pfrac */
     bigint_reserve(&out->int_num,  mw_prod);
     bigint_reserve(&out->int_den,  mw_prod);
     bigint_reserve(&out->sqrt_num, mw_prod);
@@ -439,25 +404,6 @@ static void gaunt_exact(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3,
     pfrac_to_sqrt_rational_ws(outer, &out->int_num, &out->int_den,
                               &out->sqrt_num, &out->sqrt_den, ws);
 
-    /* Combined LCM denominator → int_den.  Per-prime exponent is
-     * lcm0[pi] + lcmm[pi]; route through the uint64-batched
-     * accumulator helper instead of one bigint_mul_prime_pow_ws call
-     * per prime, mirroring the wignerXj_exact end-of-function paths. */
-    {
-        int lcm_union_max = (lcm0_max > lcmm_max) ? lcm0_max : lcmm_max;
-        uint64_t acc = 1;
-        for (pi = 0; pi < lcm_union_max; pi++) {
-            int e = lcm0[pi] + lcmm[pi];
-            if (e > 0)
-                pfrac_mul_pow_into_acc(&out->int_den, &acc,
-                                        (uint64_t)g_primes[pi], e, ws);
-        }
-        if (acc > 1) bigint_mul_u64(&out->int_den, &out->int_den, acc);
-    }
-
-cleanup:
-    wignernj_scratch_lcm_dirty(scratch, 0, lcm0_max);
-    wignernj_scratch_lcm_dirty(scratch, 1, lcmm_max);
     wignernj_scratch_relinquish(scratch);
 }
 
@@ -523,12 +469,19 @@ static void gaunt_real_exact(int tl1, int tm1, int tl2, int tm2,
 {
     wignernj_exact_reset(out);
 
-    /* ℓ and m must be integer-valued, i.e., tl, tm even. */
+    /* ℓ and m must be integer-valued, satisfy triangle + even parity,
+     * and obey |m_i| <= l_i. */
     if ((tl1 | tl2 | tl3 | tm1 | tm2 | tm3) & 1) {
         out->is_zero = 1;
         return;
     }
-    if (tl1 < 0 || tl2 < 0 || tl3 < 0) {
+    if (!gaunt_triangle_ok(tl1, tl2, tl3) || (((int64_t)tl1 + tl2 + tl3) & 2)) {
+        out->is_zero = 1;
+        return;
+    }
+    if (tm1 < -tl1 || tm1 > tl1 ||
+        tm2 < -tl2 || tm2 > tl2 ||
+        tm3 < -tl3 || tm3 > tl3) {
         out->is_zero = 1;
         return;
     }
@@ -619,12 +572,11 @@ static void gaunt_real_exact(int tl1, int tm1, int tl2, int tm2,
 int gaunt_max_factorial(int tl1, int tm1, int tl2, int tm2,
                         int tl3, int tm3)
 {
-    /* The combined outer pfrac and the inner 3j Racah sums all touch
-     * factorials whose argument is bounded by (l1+l2+l3+1)! (the
-     * triangle-Δ denominator).  m-dependent factorials and the inner
-     * Racah sums are <= (l1+l2+l3)/2. */
+    int64_t sum;
     (void)tm1; (void)tm2; (void)tm3;
-    return (tl1 + tl2 + tl3) / 2 + 1;
+    if (!gaunt_triangle_ok(tl1, tl2, tl3)) return 1;
+    sum = ((int64_t)tl1 + tl2 + tl3) / 2 + 1;
+    return (sum > MAX_FACTORIAL_ARG + 1) ? (MAX_FACTORIAL_ARG + 1) : (int)sum;
 }
 
 int gaunt_real_max_factorial(int tl1, int tm1, int tl2, int tm2,

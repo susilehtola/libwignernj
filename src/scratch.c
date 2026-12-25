@@ -22,8 +22,6 @@ static void scratch_init(wignernj_scratch_t *s)
         s->lcm_exp[i] = (int *)xcalloc((size_t)g_nprimes, sizeof(int));
         s->lcm_max_dirty[i] = 0;
     }
-    s->terms     = NULL;
-    s->terms_cap = 0;
     wignernj_exact_init(&s->exact);
 }
 
@@ -37,11 +35,6 @@ static void scratch_destroy(wignernj_scratch_t *s)
         pfrac_free(&s->pfracs[i]);
     for (i = 0; i < WIGNERNJ_SCRATCH_LCMEXP; i++)
         free(s->lcm_exp[i]);
-    for (i = 0; i < s->terms_cap; i++)
-        pfrac_free(&s->terms[i]);
-    free(s->terms);
-    s->terms     = NULL;
-    s->terms_cap = 0;
     /* Mark the cached exact as never-zero so wignernj_exact_free actually
      * frees its bigints (the is_zero short-circuit would otherwise leak). */
     s->exact.is_zero = 0;
@@ -60,16 +53,6 @@ void wignernj_scratch_lcm_dirty(wignernj_scratch_t *s, int idx, int new_max)
 {
     if (new_max > s->lcm_max_dirty[idx])
         s->lcm_max_dirty[idx] = new_max;
-}
-
-void wignernj_scratch_terms_reserve(wignernj_scratch_t *s, int n_terms)
-{
-    int i;
-    if (n_terms <= s->terms_cap) return;
-    s->terms = (pfrac_t *)xrealloc(s->terms, (size_t)n_terms * sizeof(pfrac_t));
-    for (i = s->terms_cap; i < n_terms; i++)
-        pfrac_init(&s->terms[i]);
-    s->terms_cap = n_terms;
 }
 
 /* ── TLS-cached path (the common case) ────────────────────────────────────── */
@@ -155,7 +138,9 @@ void wignernj_warmup_to(int N_max)
     int N = (N_max <= 0 || N_max > MAX_FACTORIAL_ARG)
             ? MAX_FACTORIAL_ARG : N_max;
     wignernj_scratch_t *s = wignernj_scratch_acquire();
-    size_t mw      = bigint_words_for_factorial(N);
+    /* Match the +4 slack used by wigner*_exact's bigint_words_for_factorial
+     * calls so no evaluation bounded by N ever triggers a realloc. */
+    size_t mw      = bigint_words_for_factorial(N + 4);
     size_t mw_prod = 5 * mw;
     int i;
 
@@ -168,23 +153,14 @@ void wignernj_warmup_to(int N_max)
     bigint_reserve(&s->exact.sqrt_num, mw_prod);
     bigint_reserve(&s->exact.sqrt_den, mw_prod);
 
-    /* Term-pfrac cache: the longest Racah sum any symbol with
-     * factorials bounded by N can produce has at most N+1 terms (the
-     * 6j sum range, bounded by half the sum of four j's).  Pre-
-     * allocating that many pfrac_t slots costs ~g_nprimes ints per
-     * slot. */
-    wignernj_scratch_terms_reserve(s, N + 1);
-
-    /* lcm_exp arrays are already sized to g_nprimes ints in
-     * scratch_init, which is the worst-case for the prime table.
-     * Pfracs are similarly sized once on the first
-     * pfrac_mul_factorial call. */
+    /* lcm_exp and pfracs are already sized to g_nprimes ints in
+     * scratch_init, which is the worst-case for the prime table. */
 
     wignernj_scratch_relinquish(s);
 
     /* Pre-fill the factorial-decomposition cache, the second
      * per-thread cache that the public-API call path consults. */
-    wignernj_factorial_cache_fill(N_max);
+    wignernj_factorial_cache_fill(N);
 #else
     /* No-TLS fallback: every public-API call already allocates a fresh
      * scratch and frees it on return, so there is no persistent state

@@ -53,7 +53,9 @@
  * the basis-vector formula stated above (and used by gaunt_real).
  */
 #include "wignernj.h"
+#include <limits.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
 
@@ -93,6 +95,10 @@ do {                                                                          \
     }                                                                         \
 } while (0)
 
+#define RTC_DIM_VALID(l, elem_bytes) \
+    ((l) >= 0 && (l) <= (INT_MAX - 1) / 2 && \
+     (size_t)(2 * (l) + 1) <= SIZE_MAX / (elem_bytes) / (size_t)(2 * (l) + 1))
+
 void wignernj_real_ylm_in_complex_ylm_f(int l, wignernj_cfloat_t *out_c)
 {
     /* The wignernj_cfloat_t typedef is layout-compatible with float[2]
@@ -102,7 +108,7 @@ void wignernj_real_ylm_in_complex_ylm_f(int l, wignernj_cfloat_t *out_c)
      * is well-defined and lets us fill the interleaved (re, im)
      * scalars uniformly. */
     float *out = (float *)out_c;
-    if (l < 0 || out_c == NULL) return;
+    if (out_c == NULL || !RTC_DIM_VALID(l, 2u * sizeof(float))) return;
     const float inv_sqrt2 = 0.70710678118654752440f;
     FILL_RTC_BODY(float, inv_sqrt2);
 }
@@ -110,7 +116,7 @@ void wignernj_real_ylm_in_complex_ylm_f(int l, wignernj_cfloat_t *out_c)
 void wignernj_real_ylm_in_complex_ylm(int l, wignernj_cdouble_t *out_c)
 {
     double *out = (double *)out_c;
-    if (l < 0 || out_c == NULL) return;
+    if (out_c == NULL || !RTC_DIM_VALID(l, 2u * sizeof(double))) return;
     const double inv_sqrt2 = 0.70710678118654752440;
     FILL_RTC_BODY(double, inv_sqrt2);
 }
@@ -118,7 +124,7 @@ void wignernj_real_ylm_in_complex_ylm(int l, wignernj_cdouble_t *out_c)
 void wignernj_real_ylm_in_complex_ylm_l(int l, wignernj_cldouble_t *out_c)
 {
     long double *out = (long double *)out_c;
-    if (l < 0 || out_c == NULL) return;
+    if (out_c == NULL || !RTC_DIM_VALID(l, 2u * sizeof(long double))) return;
     /* Cover binary64 long double (MSVC/ARM), binary80 (x86-64), and
      * binary128 (aarch64/POWER) with a single correctly-rounded
      * computation rather than a literal. */
@@ -130,7 +136,7 @@ void wignernj_real_ylm_in_complex_ylm_l(int l, wignernj_cldouble_t *out_c)
 void wignernj_real_ylm_in_complex_ylm_q(int l, wignernj_cfloat128_t *out_c)
 {
     __float128 *out = (__float128 *)out_c;
-    if (l < 0 || out_c == NULL) return;
+    if (out_c == NULL || !RTC_DIM_VALID(l, 2u * sizeof(__float128))) return;
     const __float128 inv_sqrt2 = 1.0Q / sqrtq(2.0Q);
     FILL_RTC_BODY(__float128, inv_sqrt2);
 }
@@ -150,7 +156,8 @@ void wignernj_real_ylm_in_complex_ylm_mpfr(int l,
                                      mpfr_t *C_im,
                                      mpfr_rnd_t rnd)
 {
-    if (l < 0 || C_re == NULL || C_im == NULL) return;
+    if (C_re == NULL || C_im == NULL || !RTC_DIM_VALID(l, sizeof(mpfr_t)))
+        return;
     const int dim = 2 * l + 1;
     const size_t n = (size_t)dim * (size_t)dim;
 
@@ -191,6 +198,7 @@ void wignernj_real_ylm_in_complex_ylm_mpfr(int l,
 }
 #endif
 
+#undef RTC_DIM_VALID
 #undef FILL_RTC_BODY
 #undef IDX_RE
 #undef IDX_IM
