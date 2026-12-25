@@ -184,6 +184,7 @@ wigner6j_mpfr(v, 2, 2, 0,  2,  2, 0,  MPFR_RNDN);
 wigner9j_mpfr(v, 2, 2, 2,  2, 2, 2,  2, 2, 2,  MPFR_RNDN);
 clebsch_gordan_mpfr(v, 2, 2,  2, -2,  4, 0,  MPFR_RNDN);
 racah_w_mpfr(v, 2, 2, 4,  2,  4, 4,  MPFR_RNDN);
+fano_x_mpfr(v, 2, 2, 4,  2, 2, 4,  4, 4, 0,  MPFR_RNDN);
 gaunt_mpfr(v, 4, 2,  4, -2,  4, 0,  MPFR_RNDN);
 gaunt_real_mpfr(v, 4, 2,  4, -2,  0, 0,  MPFR_RNDN);
 

@@ -22,7 +22,7 @@
  * 0.5-ULP IEEE 754 round-to-nearest-even across the full 113-bit
  * binary128 significand (via extract_mantissa_128 on the in-tree
  * backend and 113-bit MPFR MPFR_RNDN on the FLINT backend), yielding
- * final symbol values accurate to within 1--2 ulps.
+ * final symbol values accurate to within a few ulp.
  */
 #ifndef WIGNERNJ_QUADMATH_H
 #define WIGNERNJ_QUADMATH_H
