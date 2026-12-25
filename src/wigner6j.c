@@ -145,7 +145,7 @@ void wigner6j_exact(int tj1, int tj2, int tj3,
      * so num <= (2M + 1) * M^3 and den <= M^4, both fitting in uint64_t
      * whenever MAX_FACTORIAL_ARG <= 55108. */
 #if MAX_FACTORIAL_ARG > 55108
-#error "MAX_FACTORIAL_ARG too large for batched 6j ratio update (quadruple product would overflow uint64); regenerate the prime table with a smaller --limit, or split this loop into pairwise mul/div"
+#error "MAX_FACTORIAL_ARG too large for batched 6j ratio update (quadruple product would overflow uint64); regenerate the prime table with a smaller LIMIT in tools/gen_prime_table.py, or split this loop into pairwise mul/div"
 #endif
     {
         int ia1 = (tj1 + tj2 + tj3) / 2;

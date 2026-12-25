@@ -9,8 +9,8 @@ abstract: >-
   coefficients in C99, with C++, Fortran 90, and Python bindings.  All
   intermediate arithmetic is exact integer arithmetic in a
   prime-factorization representation; floating-point conversion happens
-  only at the final step, so results are correct to the last
-  representable bit of the chosen output precision.
+  only at the final step, so results are accurate to within a few
+  units in the last place of the chosen output precision.
 type: software
 authors:
   - given-names: Susi

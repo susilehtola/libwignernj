@@ -117,6 +117,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `README.md`, `docs/reference.md`, `CMakeLists.txt`, and `examples/`,
   corrected Python examples that passed `2*j` instead of `j`, and fixed
   `WIGNERNJ_WIGNERNJ_BUILD_QUADMATH` typos in `CLAUDE.md`.
+- **Accuracy claims corrected in the documentation.**  `README.md`,
+  `docs/reference.md`, `CITATION.cff`, and `CLAUDE.md` said results were
+  accurate to the last bit, or within 1 ulp.  The integer arithmetic is
+  exact, but the final conversion combines several rounded factors: the
+  measured error averages about 0.5 ulp and stays below 5 ulp.  This was
+  also the case in earlier releases; no result changes.
+- **Other documentation errors found in the release audit.**
+  `docs/reference.md` said the C++ wrapper needs no linking (it needs
+  `-lwignernj`) and omitted the C prototypes of `gaunt_real`, and the
+  prime-table `#error` messages referred to a
+  `--limit` option that `tools/gen_prime_table.py` does not have.
 
 ### Changed
 - **Citation updated to the published journal reference.**  The
@@ -140,8 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rather than a corrected address.
 - **Major end-to-end performance improvements across all symbol
   families (up to 8.7× on 3j, 5.4× on 6j, 12.3× on 9j, 8.5× on
-  general Gaunt, and 800× on `m = (0,0,0)` Gaunt in paired P-core
-  benchmarks, while cutting `wignernj_warmup_to(0)` per-thread scratch
+  general Gaunt, and several hundred times on large-l `m = (0,0,0)` Gaunt in
+  paired benchmarks, while cutting `wignernj_warmup_to(0)` per-thread scratch
   memory by ~180 MB):**
   - *Eliminated Pass 1 in 6j and 9j Racah sums:* every 6j Racah term
     `(s+1)! / prod(...)!` is an exact positive integer (`LCM == 1`),

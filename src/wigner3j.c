@@ -318,7 +318,7 @@ void wigner3j_exact(int tj1, int tj2, int tj3,
          * scaled_{s+1} = (scaled_s * (a-s)(b-s)(c-s)) / ((s+1)(d+s+1)(e+s+1)),
          * evaluated via the single-pass fused bigint_mul_div_u64_exact. */
 #if MAX_FACTORIAL_ARG > 2642245
-#error "MAX_FACTORIAL_ARG too large for batched 3j Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller --limit, or replace the batched mul/div in this loop with six single-factor calls"
+#error "MAX_FACTORIAL_ARG too large for batched 3j Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller LIMIT in tools/gen_prime_table.py, or replace the batched mul/div in this loop with six single-factor calls"
 #endif
         bigint_set_zero(sum_pos);
         bigint_set_zero(sum_neg);
