@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **CMake option `WIGNERNJ_INSTALL_MODDIR`.**  Sets where the Fortran
+  `.mod` files are installed, either relative to `CMAKE_INSTALL_PREFIX`
+  or absolute, for distributions that keep them in a compiler-specific
+  directory.  The installed CMake target and `libwignernj_f03.pc` follow
+  it.  The default, `${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran`, is
+  unchanged.  Fedora carried this as a patch.
+
 ## [0.8.1] – 2026-12-25
 
 ### Fixed

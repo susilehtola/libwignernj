@@ -62,6 +62,7 @@ python -m pytest tests/python/
 | `WIGNERNJ_BUILD_MPFR` | `OFF` | MPFR arbitrary-precision interface (requires libmpfr) |
 | `WIGNERNJ_BUILD_FLINT` | `OFF` | FLINT/GMP/MPFR bigint backend (sub-quadratic multiplication; replaces the in-tree schoolbook + Karatsuba bigint, requires libflint, libgmp, and libmpfr) |
 | `WIGNERNJ_BUILD_COVERAGE` | `OFF` | Build with `--coverage -O0` for lcov / Codecov (gcc, clang) |
+| `WIGNERNJ_INSTALL_MODDIR` | `${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran` | Install directory for the Fortran `.mod` files; relative to `CMAKE_INSTALL_PREFIX`, or absolute |
 
 ### Linking
 
