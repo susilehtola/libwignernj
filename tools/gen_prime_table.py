@@ -9,8 +9,8 @@
 #
 # Two files are written:
 #   src/prime_table.inc          — data definitions (g_nprimes, g_primes[],
-#                                  g_pi_table[]); included once by
-#                                  src/primes.c.
+#                                  g_pi_table[], g_spf_pack[]); included
+#                                  once by src/primes.c.
 #   src/prime_table_macros.h     — preprocessor constants
 #                                  (PRIME_SIEVE_LIMIT, MAX_PRIME_COUNT,
 #                                  MAX_FACTORIAL_ARG); included by
@@ -45,17 +45,48 @@ next_prime_above_limit = next(
     p for p in range(LIMIT + 1, SIEVE_TOP + 1) if not sieve[p])
 MAX_FACTORIAL_ARG = next_prime_above_limit - 1
 
-# pi(n) = number of primes <= n.  Indexed by n in [0 .. LIMIT].  Used by
-# pfrac_mul_factorial / pfrac_div_factorial to size their per-factorial
-# vector add without a per-call binary search of g_primes; also serves
-# as the lookup table for prime_index_of() in tests, replacing the
-# separate g_prime_index table that used to be emitted here.
-pi_table = [0] * (LIMIT + 1)
+# pi(n) = number of primes <= n, indexed by n in [0 .. MAX_FACTORIAL_ARG].
+# Sized through MAX_FACTORIAL_ARG (not just LIMIT) because pfrac_mul_factorial
+# and wignernj_warmup_to(0) legitimately query fact_width(n) for composite n in
+# (LIMIT, MAX_FACTORIAL_ARG].  Also serves as the lookup table for
+# prime_index_of().
+pi_table = [0] * (MAX_FACTORIAL_ARG + 1)
 running = 0
-for n in range(LIMIT + 1):
+for n in range(MAX_FACTORIAL_ARG + 1):
     if not sieve[n] and n >= 2:
         running += 1
     pi_table[n] = running
+
+# Smallest-prime-factor decomposition table, indexed by n in
+# [0 .. MAX_FACTORIAL_ARG].  For n >= 2, spf_pack[n] packs:
+#   low  SPF_SHIFT bits : index pi of smallest prime dividing n (g_primes[pi])
+#   high SPF_SHIFT bits : quotient n // g_primes[pi]
+# Enables division-free O(omega(n)) prime factorisation in pfrac_mul_int,
+# wignernj_factorial_cache_fill, and the Racah-sum Pass-1 sparse recurrences.
+if MAX_FACTORIAL_ARG <= 0xFFFF:
+    spf_shift = 16
+    spf_c_type = "wignernj_spf_pack_t"
+    spf_fmt = "0x{:08x}u"
+elif MAX_FACTORIAL_ARG <= 0xFFFFFFFF:
+    spf_shift = 32
+    spf_c_type = "wignernj_spf_pack_t"
+    spf_fmt = "0x{:016x}ULL"
+else:
+    raise ValueError("MAX_FACTORIAL_ARG exceeds 32-bit packing range")
+
+spf_idx = [-1] * (MAX_FACTORIAL_ARG + 1)
+for idx, p in enumerate(primes):
+    if spf_idx[p] == -1:
+        for mult in range(p, MAX_FACTORIAL_ARG + 1, p):
+            if spf_idx[mult] == -1:
+                spf_idx[mult] = idx
+
+spf_pack = [0] * (MAX_FACTORIAL_ARG + 1)
+for n in range(2, MAX_FACTORIAL_ARG + 1):
+    idx = spf_idx[n]
+    assert idx >= 0, f"missing prime factor for n={n}"
+    q = n // primes[idx]
+    spf_pack[n] = (q << spf_shift) | idx
 
 # Resolve output paths relative to the repository root (which is the
 # parent of the directory holding this script).
@@ -107,13 +138,25 @@ with open(inc_path, "w") as f:
     f.write("\n")
 
     # g_pi_table — 20 values per row
-    f.write("const short g_pi_table[PRIME_SIEVE_LIMIT + 1] = {\n")
+    f.write("const wignernj_pi_t g_pi_table[MAX_FACTORIAL_ARG + 1] = {\n")
     row = []
     for i, v in enumerate(pi_table):
         row.append(f"{v:5d}")
         if len(row) == 20 or i == len(pi_table) - 1:
             suffix = "," if i < len(pi_table) - 1 else ""
             f.write("    " + ",".join(row) + suffix + "\n")
+            row = []
+    f.write("};\n")
+    f.write("\n")
+
+    # g_spf_pack — 8 values per row
+    f.write(f"const {spf_c_type} g_spf_pack[MAX_FACTORIAL_ARG + 1] = {{\n")
+    row = []
+    for i, v in enumerate(spf_pack):
+        row.append(spf_fmt.format(v))
+        if len(row) == 8 or i == len(spf_pack) - 1:
+            suffix = "," if i < len(spf_pack) - 1 else ""
+            f.write("    " + ", ".join(row) + suffix + "\n")
             row = []
     f.write("};\n")
 

@@ -45,9 +45,42 @@ void pfrac_mul_factorial(pfrac_t *f, int n);
 /* Divide the rational by n! (subtracts Legendre valuations from exp[]). */
 void pfrac_div_factorial(pfrac_t *f, int n);
 
-/* Multiply the rational by the positive integer k.
- * k must have no prime factor exceeding PRIME_SIEVE_LIMIT. */
+/* Add scale * v_p(n!) to exp[] (positive scale multiplies by (n!)^scale,
+ * negative scale divides by (n!)^(-scale)). */
+void pfrac_add_factorial_scaled(pfrac_t *f, int n, int scale);
+
+/* Abort with the standard diagnostic if n > MAX_FACTORIAL_ARG. */
+void pfrac_check_factorial_limit(int n);
+
+/* Multiply the rational by the positive integer k (k <= MAX_FACTORIAL_ARG). */
 void pfrac_mul_int(pfrac_t *f, int k);
+
+/* Division-free sparse prime-factor helpers for Racah-sum Pass-1 recurrences.
+ * Require 0 <= x <= MAX_FACTORIAL_ARG.  pfrac_spf_dec must be called for all
+ * denominator-decreasing factors of a recurrence step BEFORE pfrac_spf_inc_lcm
+ * is called for the increasing factors of the same step. */
+static inline void pfrac_spf_dec(int * restrict cur_exp, int x)
+{
+    while (x > 1) {
+        wignernj_spf_pack_t pk = g_spf_pack[x];
+        int pi = (int)(pk & WIGNERNJ_SPF_MASK);
+        cur_exp[pi]--;
+        x = (int)(pk >> WIGNERNJ_SPF_SHIFT);
+    }
+}
+
+static inline void pfrac_spf_inc_lcm(int * restrict cur_exp,
+                                     int * restrict lcm_exp,
+                                     int x)
+{
+    while (x > 1) {
+        wignernj_spf_pack_t pk = g_spf_pack[x];
+        int pi = (int)(pk & WIGNERNJ_SPF_MASK);
+        int v  = ++cur_exp[pi];
+        if (v > lcm_exp[pi]) lcm_exp[pi] = v;
+        x = (int)(pk >> WIGNERNJ_SPF_SHIFT);
+    }
+}
 
 /*
  * Convert a pfrac_t representing sqrt(Q) into four bigint components such

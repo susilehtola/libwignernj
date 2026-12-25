@@ -59,6 +59,30 @@ int main(void)
     pfrac_mul_int(&f, 97);
     TEST_ASSERT(f.exp[prime_index_of(97)] == 1);
 
+    /* Regression: pfrac_mul_factorial and pfrac_mul_int up to MAX_FACTORIAL_ARG
+     * (above PRIME_SIEVE_LIMIT, where g_pi_table previously read out-of-bounds
+     * and pfrac_mul_int previously aborted). */
+    pfrac_zero(&f);
+    pfrac_mul_factorial(&f, MAX_FACTORIAL_ARG);
+    TEST_ASSERT(f.exp[i2] == legendre_valuation(MAX_FACTORIAL_ARG, i2));
+    TEST_ASSERT(f.exp[g_nprimes - 1] == 1);
+    pfrac_div_factorial(&f, MAX_FACTORIAL_ARG);
+    for (i = 0; i < g_nprimes; i++)
+        TEST_ASSERT(f.exp[i] == 0);
+
+    /* MAX_FACTORIAL_ARG = 20020 = 2^2 * 5 * 7 * 11 * 13 (when default ceiling) */
+    pfrac_zero(&f);
+    pfrac_mul_int(&f, MAX_FACTORIAL_ARG);
+    {
+        int rem = MAX_FACTORIAL_ARG;
+        for (i = 0; i < g_nprimes; i++) {
+            int p = g_primes[i], e = 0;
+            while (rem % p == 0) { rem /= p; e++; }
+            TEST_ASSERT(f.exp[i] == e);
+        }
+        TEST_ASSERT(rem == 1);
+    }
+
     /* pfrac_copy */
     pfrac_zero(&f);
     f.exp[i2] = 5; f.exp[i3] = -3; f.max_idx = i3 + 1;
@@ -149,6 +173,37 @@ int main(void)
         double val = bigint_to_double(&in) / bigint_to_double(&id)
                    * sqrt(bigint_to_double(&sn) / bigint_to_double(&sd));
         TEST_NEAR(val, sqrt(3.0/32.0), 1e-14);
+    }
+
+    /* pfrac_mul_pow_into_acc: dst * acc must gain exactly p^exp on every
+     * branch (fits in a word, a few words, binary exponentiation, shifts),
+     * whether or not the accumulator has to be flushed.  The reference
+     * multiplies by p one factor at a time. */
+    {
+        static const struct { int p, exp; } c[] = {
+            {2, 5}, {2, 63}, {2, 64}, {2, 500}, {3, 7}, {3, 40}, {3, 41},
+            {3, 79}, {3, 500}, {3, 900}, {19997, 4}, {19997, 5}, {19997, 100}
+        };
+        static const uint64_t accs[] = {1, 7, UINT64_MAX};
+        bigint_ws_t ws;
+        size_t i, j;
+        int e;
+        bigint_ws_init(&ws);
+        for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+            for (j = 0; j < sizeof(accs) / sizeof(accs[0]); j++) {
+                uint64_t acc = accs[j];
+                bigint_set_u64(&in, 12345);
+                pfrac_mul_pow_into_acc(&in, &acc, (uint64_t)c[i].p,
+                                       c[i].exp, &ws);
+                bigint_mul_u64(&in, &in, acc);
+                bigint_set_u64(&id, 12345);
+                bigint_mul_u64(&id, &id, accs[j]);
+                for (e = 0; e < c[i].exp; e++)
+                    bigint_mul_u64(&id, &id, (uint64_t)c[i].p);
+                TEST_ASSERT(bigint_cmp(&in, &id) == 0);
+            }
+        }
+        bigint_ws_free(&ws);
     }
 
     pfrac_free(&f); pfrac_free(&g);

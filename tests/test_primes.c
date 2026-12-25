@@ -49,5 +49,40 @@ int main(void)
     TEST_ASSERT(legendre_valuation(10, 3) == 1);  /* 7 */
     TEST_ASSERT(legendre_valuation(10, 4) == 0);  /* 11 > 10 */
 
+    /* Regression: g_pi_table must cover all n <= MAX_FACTORIAL_ARG
+     * (including PRIME_SIEVE_LIMIT < n <= MAX_FACTORIAL_ARG). */
+    {
+        int n;
+        TEST_ASSERT((int)g_pi_table[PRIME_SIEVE_LIMIT] == g_nprimes);
+        for (n = PRIME_SIEVE_LIMIT; n <= MAX_FACTORIAL_ARG; n++)
+            TEST_ASSERT((int)g_pi_table[n] == g_nprimes);
+    }
+
+    /* Verify g_spf_pack exactness for every integer 2 .. MAX_FACTORIAL_ARG:
+     * repeated smallest-prime-factor steps must yield non-decreasing valid
+     * prime indices whose product reconstructs n identically. */
+    {
+        int n;
+        TEST_ASSERT(g_spf_pack[0] == 0);
+        TEST_ASSERT(g_spf_pack[1] == 0);
+        for (n = 2; n <= MAX_FACTORIAL_ARG; n++) {
+            int rem = n;
+            int prev_pi = 0;
+            long prod = 1;
+            while (rem > 1) {
+                wignernj_spf_pack_t pk = g_spf_pack[rem];
+                int pi = (int)(pk & (wignernj_spf_pack_t)WIGNERNJ_SPF_MASK);
+                int q  = (int)(pk >> WIGNERNJ_SPF_SHIFT);
+                TEST_ASSERT(pi >= 0 && pi < g_nprimes);
+                TEST_ASSERT(pi >= prev_pi);
+                TEST_ASSERT(q >= 1 && q < rem);
+                prod *= g_primes[pi];
+                prev_pi = pi;
+                rem = q;
+            }
+            TEST_ASSERT(prod == (long)n);
+        }
+    }
+
     SUMMARY();
 }

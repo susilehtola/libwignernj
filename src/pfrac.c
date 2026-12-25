@@ -78,15 +78,37 @@ static const int *fact_cache_get(int n)
 }
 
 /* Internal: invoked by wignernj_warmup_to() in src/scratch.c.
- * N_max <= 0 means "use the absolute prime-table ceiling". */
+ * N_max <= 0 means "use the absolute prime-table ceiling".
+ * Builds missing rows incrementally from (n-1)! * n via g_spf_pack,
+ * turning O(N_max * pi(N_max)) division loops into O(N_max) copies +
+ * O(N_max log log N_max) table lookups. */
 void wignernj_factorial_cache_fill(int N_max)
 {
     int n;
     if (N_max <= 0 || N_max > MAX_FACTORIAL_ARG) N_max = MAX_FACTORIAL_ARG;
     fact_cache_ensure_table();
     for (n = 2; n <= N_max; n++) {
-        if (!g_fact_cache[n])
-            (void)fact_cache_get(n);
+        if (g_fact_cache[n]) continue;
+        int width = fact_width(n);
+        int *row  = (int *)xmalloc((size_t)width * sizeof(int));
+        if (n > 2 && g_fact_cache[n - 1]) {
+            int prev_w = fact_width(n - 1);
+            int x = n;
+            memcpy(row, g_fact_cache[n - 1], (size_t)prev_w * sizeof(int));
+            if (width > prev_w)
+                memset(row + prev_w, 0, (size_t)(width - prev_w) * sizeof(int));
+            while (x > 1) {
+                wignernj_spf_pack_t pk = g_spf_pack[x];
+                int pi = (int)(pk & WIGNERNJ_SPF_MASK);
+                row[pi]++;
+                x = (int)(pk >> WIGNERNJ_SPF_SHIFT);
+            }
+        } else {
+            int i;
+            for (i = 0; i < width; i++)
+                row[i] = legendre_valuation(n, i);
+        }
+        g_fact_cache[n] = row;
     }
 }
 
@@ -164,10 +186,8 @@ void pfrac_copy(pfrac_t *dst, const pfrac_t *src)
     dst->max_idx = src->max_idx;
 }
 
-void pfrac_mul_factorial(pfrac_t *f, int n)
+void pfrac_check_factorial_limit(int n)
 {
-    int i, width;
-    if (n <= 1) return;
     if (n > MAX_FACTORIAL_ARG) {
         fprintf(stderr,
             "libwignernj: factorial argument %d exceeds MAX_FACTORIAL_ARG=%d "
@@ -175,6 +195,13 @@ void pfrac_mul_factorial(pfrac_t *f, int n)
             n, MAX_FACTORIAL_ARG);
         pfrac_fatal("aborting");
     }
+}
+
+void pfrac_mul_factorial(pfrac_t *f, int n)
+{
+    int i, width;
+    if (n <= 1) return;
+    pfrac_check_factorial_limit(n);
 #if WIGNERNJ_HAVE_TLS
     {
         /* `restrict`: row points into the per-thread factorial-
@@ -201,13 +228,7 @@ void pfrac_div_factorial(pfrac_t *f, int n)
 {
     int i, width;
     if (n <= 1) return;
-    if (n > MAX_FACTORIAL_ARG) {
-        fprintf(stderr,
-            "libwignernj: factorial argument %d exceeds MAX_FACTORIAL_ARG=%d "
-            "(angular momenta too large for prime table)\n",
-            n, MAX_FACTORIAL_ARG);
-        pfrac_fatal("aborting");
-    }
+    pfrac_check_factorial_limit(n);
 #if WIGNERNJ_HAVE_TLS
     {
         const int * restrict row = fact_cache_get(n);
@@ -223,49 +244,43 @@ void pfrac_div_factorial(pfrac_t *f, int n)
     if (width > f->max_idx) f->max_idx = width;
 }
 
+void pfrac_add_factorial_scaled(pfrac_t *f, int n, int scale)
+{
+    int i, width;
+    if (n <= 1 || scale == 0) return;
+    pfrac_check_factorial_limit(n);
+#if WIGNERNJ_HAVE_TLS
+    {
+        const int * restrict row = fact_cache_get(n);
+        int       * restrict ex  = f->exp;
+        width = fact_width(n);
+        for (i = 0; i < width; i++) ex[i] += scale * row[i];
+    }
+#else
+    for (i = 0; i < g_nprimes && g_primes[i] <= n; i++)
+        f->exp[i] += scale * legendre_valuation(n, i);
+    width = i;
+#endif
+    if (width > f->max_idx) f->max_idx = width;
+}
+
 void pfrac_mul_int(pfrac_t *f, int k)
 {
-    int i;
     int last = -1;
     if (k <= 1) return;
-    if (k > PRIME_SIEVE_LIMIT) {
+    if (k > MAX_FACTORIAL_ARG) {
         fprintf(stderr,
-            "libwignernj: pfrac_mul_int argument %d exceeds PRIME_SIEVE_LIMIT=%d "
+            "libwignernj: pfrac_mul_int argument %d exceeds MAX_FACTORIAL_ARG=%d "
             "(angular momenta too large for prime table)\n",
-            k, PRIME_SIEVE_LIMIT);
+            k, MAX_FACTORIAL_ARG);
         pfrac_fatal("aborting");
     }
-    /*
-     * Trial-divide k by primes up to floor(sqrt(k)).  When the loop
-     * exits with k > 1, the residual factor must itself be prime (it
-     * has no divisor below sqrt(k_original)), so its index can be
-     * looked up in O(1) via prime_index_of() rather than continuing
-     * the trial-division loop.  For prime or near-prime k this turns
-     * an O(pi(k)) sweep into an O(pi(sqrt(k))) one -- e.g. for
-     * k = 1031 (prime, just above 32^2), 173 prime tests become 11.
-     *
-     * The bound check uses the *current* k (which decreases as we
-     * divide it), so smooth k -- which collapse to 1 quickly -- exit
-     * the loop as soon as no remaining factor is small enough to
-     * matter, matching the speed of the original tight loop.
-     */
-    for (i = 0; i < g_nprimes; i++) {
-        long long p = g_primes[i];
-        if (p * p > (long long)k) break;
-        while (k % g_primes[i] == 0) {
-            f->exp[i]++;
-            last = i;
-            k /= g_primes[i];
-        }
-        if (k == 1) break;
-    }
-    if (k > 1) {
-        int idx = prime_index_of(k);
-        if (idx < 0)
-            pfrac_fatal("pfrac_mul_int: residual factor not in prime table "
-                        "(internal error)");
-        f->exp[idx]++;
-        if (idx > last) last = idx;
+    while (k > 1) {
+        wignernj_spf_pack_t pk = g_spf_pack[k];
+        int pi = (int)(pk & WIGNERNJ_SPF_MASK);
+        f->exp[pi]++;
+        if (pi > last) last = pi;
+        k = (int)(pk >> WIGNERNJ_SPF_SHIFT);
     }
     if (last + 1 > f->max_idx) f->max_idx = last + 1;
 }
@@ -304,11 +319,50 @@ void pfrac_mul_pow_into_acc(bigint_t *dst, uint64_t *acc,
     uint64_t pp = 1;
     int e, fits = 1;
     if (exp <= 0) return;
+    if (p == 2) {
+        if (exp < 64) {
+            pp = (uint64_t)1 << exp;
+            if (*acc > UINT64_MAX / pp) {
+                bigint_mul_u64(dst, dst, *acc);
+                *acc = pp;
+            } else {
+                *acc *= pp;
+            }
+        } else {
+            if (*acc > 1) { bigint_mul_u64(dst, dst, *acc); *acc = 1; }
+            bigint_mul_prime_pow_ws(dst, 2, exp, ws);
+        }
+        return;
+    }
     for (e = 0; e < exp; e++) {
         if (pp > UINT64_MAX / p) { fits = 0; break; }
         pp *= p;
     }
     if (!fits) {
+        /* e >= 1 is max exponent with p^e <= UINT64_MAX, and pp == p^e.
+         * For moderate prime powers (q <= 16 limbs, well below the
+         * Karatsuba crossover), in-place bigint_mul_u64 sweeps by p^e
+         * avoid binary-exponentiation setup, mul_temp memset/memcpy,
+         * and schoolbook double-loads, while folding p^(exp % e) into *acc. */
+        int q = exp / e;
+        int r = exp % e;
+        if (q <= 16) {
+            int c;
+            uint64_t rem_pp = 1;
+            for (c = 0; c < q; c++)
+                bigint_mul_u64(dst, dst, pp);
+            for (c = 0; c < r; c++)
+                rem_pp *= p;
+            if (rem_pp > 1) {
+                if (*acc > UINT64_MAX / rem_pp) {
+                    bigint_mul_u64(dst, dst, *acc);
+                    *acc = rem_pp;
+                } else {
+                    *acc *= rem_pp;
+                }
+            }
+            return;
+        }
         if (*acc > 1) { bigint_mul_u64(dst, dst, *acc); *acc = 1; }
         bigint_mul_prime_pow_ws(dst, p, exp, ws);
         return;
@@ -332,12 +386,19 @@ void pfrac_lcm_scaled_product(bigint_t *scaled,
     uint64_t acc = 1;
 
     bigint_set_u64(scaled, 1);
-    for (pi = 0; pi < max_idx; pi++) {
+    if (max_idx <= 0) return;
+    /* Multiply odd primes first and apply p=2 (left-shift) last so
+     * intermediate limb sweeps do not traverse trailing zero limbs. */
+    for (pi = 1; pi < max_idx; pi++) {
         int diff = lcm[pi] + sign * term_exp[pi];
         if (diff > 0)
             pfrac_mul_pow_into_acc(scaled, &acc, (uint64_t)g_primes[pi], diff, ws);
     }
     if (acc > 1) bigint_mul_u64(scaled, scaled, acc);
+    {
+        int diff0 = lcm[0] + sign * term_exp[0];
+        if (diff0 > 0) bigint_mul_prime_pow_ws(scaled, 2, diff0, ws);
+    }
 }
 
 void pfrac_bigint_mul_prime_pow_array(bigint_t *a,
@@ -347,11 +408,13 @@ void pfrac_bigint_mul_prime_pow_array(bigint_t *a,
 {
     int pi;
     uint64_t acc = 1;
-    for (pi = 0; pi < max_idx; pi++) {
+    if (max_idx <= 0) return;
+    for (pi = 1; pi < max_idx; pi++) {
         if (exp[pi] > 0)
             pfrac_mul_pow_into_acc(a, &acc, (uint64_t)g_primes[pi], exp[pi], ws);
     }
     if (acc > 1) bigint_mul_u64(a, a, acc);
+    if (exp[0] > 0) bigint_mul_prime_pow_ws(a, 2, exp[0], ws);
 }
 
 void pfrac_to_sqrt_rational_ws(const pfrac_t *f,
@@ -361,15 +424,12 @@ void pfrac_to_sqrt_rational_ws(const pfrac_t *f,
 {
     /* Four parallel uint64 accumulators -- one per output bigint --
      * each batched and flushed via the same scheme as
-     * pfrac_lcm_scaled_product.  Replaces a chain of up to 4*pi(N)
-     * separate bigint_mul_prime_pow_ws calls (each with its own
-     * binary-exponentiation setup, plus big*big multiplies whenever
-     * p^k overflows uint64) with a small handful of bigint_mul_u64s
-     * per output -- profile-confirmed as ~25% of total time at large
-     * j before this batching landed. */
+     * pfrac_lcm_scaled_product.  p=2 (index 0) is applied last via
+     * in-place bit shifts so odd-prime multiplications run on compact
+     * bigints without trailing zero limbs. */
     int i, e, ae, half;
     uint64_t acc_in = 1, acc_id = 1, acc_sn = 1, acc_sd = 1;
-    for (i = 0; i < f->max_idx; i++) {
+    for (i = 1; i < f->max_idx; i++) {
         e = f->exp[i];
         if (e == 0) continue;
         ae   = (e > 0) ? e : -e;
@@ -387,4 +447,17 @@ void pfrac_to_sqrt_rational_ws(const pfrac_t *f,
     if (acc_id > 1) bigint_mul_u64(int_den,  int_den,  acc_id);
     if (acc_sn > 1) bigint_mul_u64(sqrt_num, sqrt_num, acc_sn);
     if (acc_sd > 1) bigint_mul_u64(sqrt_den, sqrt_den, acc_sd);
+
+    if (f->max_idx > 0 && f->exp[0] != 0) {
+        e    = f->exp[0];
+        ae   = (e > 0) ? e : -e;
+        half = ae / 2;
+        if (e > 0) {
+            if (half > 0) bigint_mul_prime_pow_ws(int_num,  2, half, ws);
+            if (ae & 1)   bigint_mul_prime_pow_ws(sqrt_num, 2, 1,    ws);
+        } else {
+            if (half > 0) bigint_mul_prime_pow_ws(int_den,  2, half, ws);
+            if (ae & 1)   bigint_mul_prime_pow_ws(sqrt_den, 2, 1,    ws);
+        }
+    }
 }
