@@ -501,17 +501,27 @@ jobs:
           lcov --capture --directory build --output-file coverage.info \
                --rc geninfo_unexecuted_blocks=1 \
                --ignore-errors mismatch,inconsistent
-          # Drop system headers and the test sources themselves from
-          # the report; we want the library itself covered.
-          lcov --remove coverage.info '/usr/*' '*/tests/*' \
+          # Drop system headers, tests and example programs from the
+          # report; we want the library itself covered.  lcov validates
+          # its input before filtering, so --remove must also ignore
+          # "inconsistent": gfortran main programs in tests/ and
+          # examples/ are hit without any contained line being hit,
+          # which lcov 2.4 treats as an error.
+          lcov --remove coverage.info '/usr/*' '*/tests/*' '*/examples/*' \
                --output-file coverage.info \
-               --ignore-errors unused
-          lcov --summary coverage.info
+               --ignore-errors unused,inconsistent
+          lcov --summary coverage.info --ignore-errors inconsistent
 
       - name: Upload coverage reports to Codecov
+        # Upload only the filtered report.  By default the uploader also
+        # runs gcov itself and sends every file it finds, which brings
+        # back the tests, examples and system headers removed above.
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.info
+          disable_search: true
+          plugins: noop
 
   # ── Python extension ──────────────────────────────────────────────────────
   python:
@@ -522,6 +532,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.9", "3.11", "3.13", "3.14"]
+        # setup-python has no Python 3.9 build for Ubuntu 26.04, which
+        # ubuntu-latest now points to; run that version on 24.04.
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
 
     steps:
       - uses: actions/checkout@v4

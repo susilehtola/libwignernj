@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ~10 s).  Replaced with figures extrapolated from the descriptor
   paper's benchmark data using the corrected exponents, with a note
   that the measured slopes below j ~ 200 are pre-asymptotic.
+- **CI jobs broken by the `ubuntu-latest` move to Ubuntu 26.04.**  The
+  Python 3.9 Linux cell now runs on `ubuntu-24.04`, since
+  `actions/setup-python` has no 3.9 build for 26.04, and the coverage
+  job ignores lcov 2.4's `inconsistent` check in every lcov call
+  rather than only in the capture step.  Codecov now receives only
+  the filtered report, so its figure covers the library itself and no
+  longer counts tests, examples and system headers.  No library change.
 
 ### Changed
 - **Citation updated to the published journal reference.**  The
