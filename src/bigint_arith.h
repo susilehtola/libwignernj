@@ -104,29 +104,45 @@ static inline void bigint_mul_add2(uint64_t a, uint64_t b,
 #endif
 }
 
-/* a + b + cin.  Returns the sum and writes the carry-out (0 or 1) to *cout. */
+/* a + b + cin (where cin is 0 or 1).  Returns the sum and writes the
+ * carry-out (0 or 1) to *cout.  Under BIGINT_HAVE_UINT128, GCC and Clang
+ * lower the 128-bit sum to a native hardware carry chain (adcq on x86-64,
+ * adcs on AArch64) instead of setb/or flag materialisation. */
 static inline uint64_t bigint_addc(uint64_t a, uint64_t b,
                                     uint64_t cin, uint64_t *cout)
 {
+#if BIGINT_HAVE_UINT128
+    bigint_u128_t s = (bigint_u128_t)a + b + cin;
+    *cout = (uint64_t)(s >> 64);
+    return (uint64_t)s;
+#else
     uint64_t s = a + b;
     uint64_t c1 = (s < a);
     uint64_t r = s + cin;
     uint64_t c2 = (r < s);
     *cout = c1 | c2;
     return r;
+#endif
 }
 
-/* a - b - bin.  Returns the difference and writes the borrow-out (0 or 1)
- * to *bout. */
+/* a - b - bin (where bin is 0 or 1).  Returns the difference and writes the
+ * borrow-out (0 or 1) to *bout.  Under BIGINT_HAVE_UINT128, (d >> 127) extracts
+ * the sign/borrow bit cleanly so compilers emit native sbbq / sbcs. */
 static inline uint64_t bigint_subb(uint64_t a, uint64_t b,
                                     uint64_t bin, uint64_t *bout)
 {
+#if BIGINT_HAVE_UINT128
+    bigint_u128_t d = (bigint_u128_t)a - b - bin;
+    *bout = (uint64_t)(d >> 127);
+    return (uint64_t)d;
+#else
     uint64_t d = a - b;
     uint64_t b1 = (a < b);
     uint64_t r = d - bin;
     uint64_t b2 = (d < bin);
     *bout = b1 | b2;
     return r;
+#endif
 }
 
 /*
@@ -328,6 +344,23 @@ static inline int bigint_clz64(uint64_t x)
     if ((x >> 60) == 0) { n +=  4; x <<=  4; }
     if ((x >> 62) == 0) { n +=  2; x <<=  2; }
     if ((x >> 63) == 0) { n +=  1; }
+    return n;
+#endif
+}
+
+/* Count trailing zeros of a non-zero 64-bit value. */
+static inline int bigint_ctz64(uint64_t x)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctzll(x);
+#else
+    int n = 0;
+    if ((x & 0xFFFFFFFFULL) == 0) { n += 32; x >>= 32; }
+    if ((x & 0xFFFFULL)     == 0) { n += 16; x >>= 16; }
+    if ((x & 0xFFULL)       == 0) { n +=  8; x >>=  8; }
+    if ((x & 0xFULL)        == 0) { n +=  4; x >>=  4; }
+    if ((x & 0x3ULL)        == 0) { n +=  2; x >>=  2; }
+    if ((x & 0x1ULL)        == 0) { n +=  1; }
     return n;
 #endif
 }

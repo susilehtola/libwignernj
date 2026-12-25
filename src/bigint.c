@@ -90,16 +90,21 @@ void bigint_add(bigint_t *r, const bigint_t *a, const bigint_t *b)
 {
     const bigint_t *big = (a->size >= b->size) ? a : b;
     const bigint_t *sml = (a->size >= b->size) ? b : a;
-    size_t n = big->size, i;
+    size_t n = big->size, m = sml->size, i;
     uint64_t carry = 0;
     if (n == 0) { bigint_set_zero(r); return; }
     bigint_ensure(r, n + 1);
-    for (i = 0; i < sml->size; i++)
+    for (i = 0; i < m; i++)
         r->words[i] = bigint_addc(big->words[i], sml->words[i], carry, &carry);
-    for (; i < n; i++)
-        r->words[i] = bigint_addc(big->words[i], 0, carry, &carry);
+    for (; i < n && carry; i++) {
+        uint64_t w = big->words[i] + 1u;
+        r->words[i] = w;
+        carry = (w == 0);
+    }
+    if (r != big && i < n)
+        memcpy(r->words + i, big->words + i, (n - i) * sizeof(uint64_t));
     r->words[n] = carry;
-    r->size = n + 1;
+    r->size = n + (size_t)carry;
     bigint_trim(r);
 }
 
@@ -108,14 +113,19 @@ void bigint_add(bigint_t *r, const bigint_t *a, const bigint_t *b)
 static void bigint_sub_uu(bigint_t *r, const bigint_t *a, const bigint_t *b)
 {
     uint64_t borrow = 0;
-    size_t i;
-    if (a->size == 0) { bigint_set_zero(r); return; }
-    bigint_ensure(r, a->size);
-    for (i = 0; i < b->size; i++)
+    size_t n = a->size, m = b->size, i;
+    if (n == 0) { bigint_set_zero(r); return; }
+    bigint_ensure(r, n);
+    for (i = 0; i < m; i++)
         r->words[i] = bigint_subb(a->words[i], b->words[i], borrow, &borrow);
-    for (; i < a->size; i++)
-        r->words[i] = bigint_subb(a->words[i], 0, borrow, &borrow);
-    r->size = a->size;
+    for (; i < n && borrow; i++) {
+        uint64_t w = a->words[i];
+        r->words[i] = w - 1u;
+        borrow = (w == 0);
+    }
+    if (r != a && i < n)
+        memcpy(r->words + i, a->words + i, (n - i) * sizeof(uint64_t));
+    r->size = n;
     bigint_trim(r);
 }
 
@@ -396,10 +406,6 @@ void bigint_mul(bigint_t *r, const bigint_t *a, const bigint_t *b)
 
 /* ── division by scalar ──────────────────────────────────────────────────── */
 
-/* Forward declarations of shift helpers used by bigint_div_u64_exact;
- * the definitions live further down in this file. */
-static void bigint_shr_inplace(bigint_t *a, int k);
-
 void bigint_div_u64(bigint_t *r, const bigint_t *a, uint64_t b)
 {
     size_t i;
@@ -447,12 +453,13 @@ void bigint_div_u64(bigint_t *r, const bigint_t *a, uint64_t b)
  *
  * d must be odd; the inverse only exists in that case.
  */
-static uint64_t modinv_u64_odd(uint64_t d)
+static inline uint64_t modinv_u64_odd(uint64_t d)
 {
-    uint64_t x = (3u * d) ^ 2u;
-    int i;
-    for (i = 0; i < 5; i++)
-        x = x * (2u - d * x);
+    uint64_t x = (3ULL * d) ^ 2ULL;
+    x *= 2ULL - d * x;   /* 10 bits */
+    x *= 2ULL - d * x;   /* 20 bits */
+    x *= 2ULL - d * x;   /* 40 bits */
+    x *= 2ULL - d * x;   /* 80 bits (>= 64) */
     return x;
 }
 
@@ -464,79 +471,225 @@ static uint64_t modinv_u64_odd(uint64_t d)
  * modular inverse plus one carry-propagation multiplication, never a
  * 128/64 hardware division (or its Algorithm-D fallback).
  *
- * Used by the Racah-sum Pass-2 ratio recurrence in wigner3j_exact /
- * wigner6j_exact / racah_6j_sum, where the running scaled bigint is
- * provably divisible by the per-step denominator product.  At
- * wigner6j_exact j=4000 profiling identified bigint_div_u64 as 42% of
- * total runtime; the Hensel-style implementation here is roughly 5x
- * faster per limb, so the per-call wall time drops accordingly.
- *
- * r may alias a.  For d == 1 the function copies a to r unchanged;
- * for a == 0 it sets r to zero.
- *
- * Algorithm:
- *   1. Factor d = 2^s * d_odd (s = trailing zero count).  2^s | a is
- *      implied by the exact-divisibility precondition, so a/d =
- *      (a >> s) / d_odd.
- *   2. Compute m = d_odd^{-1} mod 2^64 via Newton's iteration.
- *   3. Apply Hensel-style exact division with d_odd's inverse:
- *      iterate over limbs low-to-high, computing the quotient digit
- *      q_i = (a_i - borrow) * m mod 2^64, then propagating
- *      borrow_{i+1} = high_64(q_i * d_odd) + (a_i underflow flag).
+ * r may alias a.  Fuses the trailing-zero bit shift (d = 2^s * d_odd)
+ * directly into the low-to-high Hensel limb sweep so no separate
+ * shift or copy pass is needed.
  */
 void bigint_div_u64_exact(bigint_t *r, const bigint_t *a, uint64_t d)
 {
     int s;
     uint64_t d_odd, m_inv, borrow;
-    size_t i;
+    size_t i, n = a->size;
 
-    if (a->size == 0) { bigint_set_zero(r); return; }
-    if (d == 1)       { bigint_copy(r, a);   return; }
-    /* For small dividends, the per-limb divq is faster than the
-     * fixed-overhead Hensel scheme; fall back to the generic
-     * remainder-tracking division.  Profile-tuned for the 9j inner
-     * Racah sum where the running scaled bigint stays in the 1-3 limb
-     * range across most s values. */
-    if (a->size < 4) {
+    if (n == 0) { bigint_set_zero(r); return; }
+    if (d == 1) { if (r != a) bigint_copy(r, a); return; }
+    if (n == 1) {
+        uint64_t q = a->words[0] / d;
+        bigint_ensure(r, 1);
+        r->words[0] = q;
+        r->size = (q != 0) ? 1 : 0;
+        return;
+    }
+#if BIGINT_HAVE_DIVQ_INLINE
+    if (n == 2) {
         bigint_div_u64(r, a, d);
         return;
     }
+#endif
 
-    /* Factor 2^s out of d. */
-    s = 0;
-    {
-        uint64_t t = d;
-        while ((t & 1u) == 0u) { t >>= 1; s++; }
-        d_odd = t;
+    s     = bigint_ctz64(d);
+    d_odd = d >> s;
+    bigint_ensure(r, n);
+
+    if (d_odd == 1u) {
+        /* Pure power-of-two divisor (1 <= s <= 63). */
+        for (i = 0; i + 1 < n; i++)
+            r->words[i] = (a->words[i] >> s) | (a->words[i + 1] << (64 - s));
+        r->words[n - 1] = a->words[n - 1] >> s;
+        r->size = n;
+        bigint_trim(r);
+        return;
     }
 
-    /* Copy / shift so r holds (a >> s).  bigint_shr_inplace handles
-     * s == 0 as a no-op. */
-    if (r != a) bigint_copy(r, a);
-    if (s > 0)  bigint_shr_inplace(r, s);
-
-    /* If d_odd is 1, we're done after the shift. */
-    if (d_odd == 1u) return;
-
-    m_inv = modinv_u64_odd(d_odd);
-
-    /* Hensel exact division by d_odd, in-place over r->words. */
+    m_inv  = modinv_u64_odd(d_odd);
     borrow = 0;
-    for (i = 0; i < r->size; i++) {
-        uint64_t under = (r->words[i] < borrow) ? 1u : 0u;
-        uint64_t cur   = r->words[i] - borrow;
-        uint64_t q     = cur * m_inv;            /* mod 2^64 */
-        uint64_t lo, hi;
-        bigint_mul64x64(q, d_odd, &lo, &hi);     /* lo == cur (mod 2^64) */
-        (void)lo;
-        r->words[i] = q;
-        borrow = hi + under;
+    if (s == 0) {
+        const uint64_t *aw = a->words;
+        uint64_t *rw = r->words;
+        for (i = 0; i < n; i++) {
+            uint64_t under, cur, q, lo, hi;
+            cur = bigint_subb(aw[i], borrow, 0, &under);
+            q   = cur * m_inv;
+            bigint_mul64x64(q, d_odd, &lo, &hi);
+            (void)lo;
+            rw[i] = q;
+            borrow = hi + under;
+        }
+    } else {
+        const uint64_t *aw = a->words;
+        uint64_t *rw = r->words;
+        int inv_s = 64 - s;
+        uint64_t cur_w = aw[0];
+        for (i = 0; i < n; i++) {
+            uint64_t next_w = (i + 1 < n) ? aw[i + 1] : 0;
+            uint64_t pi     = (cur_w >> s) | (next_w << inv_s);
+            uint64_t under, cur, q, lo, hi;
+            cur_w = next_w;
+            cur   = bigint_subb(pi, borrow, 0, &under);
+            q     = cur * m_inv;
+            bigint_mul64x64(q, d_odd, &lo, &hi);
+            (void)lo;
+            rw[i] = q;
+            borrow = hi + under;
+        }
     }
-    /* If d divides a exactly, the final borrow is 0 and r->words is
-     * the quotient.  We trust the caller's contract here -- a non-zero
-     * residual would only surface as a wrong test result, caught
-     * downstream by the ctest sweep. */
+    r->size = n;
     bigint_trim(r);
+}
+
+/*
+ * Fused in-place exact rational update: a = (a * num) / den, where
+ * den > 0 divides (a * num) evenly.
+ *
+ * Used by every Racah-sum Pass-2 ratio recurrence (3j, 6j, 9j, Gaunt).
+ * Because both scalar multiplication and Hensel exact division proceed
+ * low-to-high over the limbs, the two operations (plus any power-of-2
+ * right-shift from den) fuse into a single register-pipelined sweep
+ * over a->words, halving memory traffic and replacing serial 128/64
+ * divisions with pipelined 64x64 multiplications on every architecture.
+ */
+void bigint_mul_div_u64_exact(bigint_t *a, uint64_t num, uint64_t den)
+{
+    size_t i, n = a->size;
+    int tz_num, tz_den, c, s;
+    uint64_t d_odd, m_inv, mul_carry, borrow;
+
+    if (n == 0) return;
+    if (num == 0) { bigint_set_zero(a); return; }
+
+    /* Fast single-limb path: covers small angular momenta (j <~ 10)
+     * without Hensel inverse setup or loop overhead. */
+    if (n == 1) {
+        uint64_t lo, hi;
+        bigint_mul64x64(a->words[0], num, &lo, &hi);
+        if (hi == 0) {
+            uint64_t q = lo / den;
+            a->words[0] = q;
+            a->size = (q != 0) ? 1 : 0;
+            return;
+        }
+#if BIGINT_HAVE_DIVQ_INLINE
+        if (hi < den) {
+            uint64_t rem, q = bigint_div128(hi, lo, den, &rem);
+            a->words[0] = q;
+            a->size = (q != 0) ? 1 : 0;
+            return;
+        }
+#endif
+    }
+
+    /* Cancel common powers of two between num and den. */
+    tz_num = bigint_ctz64(num);
+    tz_den = bigint_ctz64(den);
+    c      = (tz_num < tz_den) ? tz_num : tz_den;
+    num  >>= c;
+    den  >>= c;
+    s      = tz_den - c;
+    d_odd  = den >> s;
+
+    if (d_odd == 1u) {
+        if (s == 0) {
+            if (num > 1u) bigint_mul_u64(a, a, num);
+            return;
+        }
+        /* Pure shift after multiplication: a = (a * num) >> s, 1 <= s <= 63. */
+        bigint_ensure(a, n + 1);
+        {
+            uint64_t *w = a->words;
+            int inv_s = 64 - s;
+            uint64_t b_cur, b_next, next_carry, p_top;
+            bigint_mul_add(w[0], num, 0, &b_cur, &mul_carry);
+            for (i = 0; i + 1 < n; i++) {
+                bigint_mul_add(w[i + 1], num, mul_carry, &b_next, &next_carry);
+                mul_carry = next_carry;
+                w[i] = (b_cur >> s) | (b_next << inv_s);
+                b_cur = b_next;
+            }
+            w[n - 1] = (b_cur >> s) | (mul_carry << inv_s);
+            p_top = mul_carry >> s;
+            if (p_top != 0) {
+                w[n] = p_top;
+                a->size = n + 1;
+            } else {
+                a->size = n;
+                bigint_trim(a);
+            }
+        }
+        return;
+    }
+
+    bigint_ensure(a, n + 1);
+    m_inv  = modinv_u64_odd(d_odd);
+    borrow = 0;
+
+    if (s == 0) {
+        uint64_t *w = a->words;
+        mul_carry = 0;
+        for (i = 0; i < n; i++) {
+            uint64_t b_i, next_carry, lo, hi, under, cur, q_i;
+            bigint_mul_add(w[i], num, mul_carry, &b_i, &next_carry);
+            mul_carry = next_carry;
+            cur       = bigint_subb(b_i, borrow, 0, &under);
+            q_i       = cur * m_inv;
+            bigint_mul64x64(q_i, d_odd, &lo, &hi);
+            (void)lo;
+            w[i]   = q_i;
+            borrow = hi + under;
+        }
+        if (mul_carry != borrow) {
+            w[n] = (mul_carry - borrow) * m_inv;
+            a->size = n + 1;
+        } else {
+            a->size = n;
+            bigint_trim(a);
+        }
+    } else {
+        uint64_t *w = a->words;
+        int inv_s = 64 - s;
+        uint64_t b_cur, b_next, next_carry, p_last, p_top;
+        bigint_mul_add(w[0], num, 0, &b_cur, &mul_carry);
+        for (i = 0; i + 1 < n; i++) {
+            uint64_t p_i, lo, hi, under, cur, q_i;
+            bigint_mul_add(w[i + 1], num, mul_carry, &b_next, &next_carry);
+            mul_carry = next_carry;
+            p_i       = (b_cur >> s) | (b_next << inv_s);
+            b_cur     = b_next;
+            cur       = bigint_subb(p_i, borrow, 0, &under);
+            q_i       = cur * m_inv;
+            bigint_mul64x64(q_i, d_odd, &lo, &hi);
+            (void)lo;
+            w[i]   = q_i;
+            borrow = hi + under;
+        }
+        p_last = (b_cur >> s) | (mul_carry << inv_s);
+        {
+            uint64_t under, cur, q_last, lo, hi;
+            cur    = bigint_subb(p_last, borrow, 0, &under);
+            q_last = cur * m_inv;
+            bigint_mul64x64(q_last, d_odd, &lo, &hi);
+            (void)lo;
+            w[n - 1] = q_last;
+            borrow   = hi + under;
+        }
+        p_top = mul_carry >> s;
+        if (p_top != borrow) {
+            w[n] = (p_top - borrow) * m_inv;
+            a->size = n + 1;
+        } else {
+            a->size = n;
+            bigint_trim(a);
+        }
+    }
 }
 
 /*
@@ -762,13 +915,8 @@ size_t bigint_words_for_factorial(int N)
 
 int bigint_bit_length(const bigint_t *a)
 {
-    uint64_t top;
-    int bits;
     if (a->size == 0) return 0;
-    top  = a->words[a->size - 1];
-    bits = (int)(a->size - 1) * 64;
-    while (top) { bits++; top >>= 1; }
-    return bits;
+    return (int)(a->size - 1) * 64 + (64 - bigint_clz64(a->words[a->size - 1]));
 }
 
 /* ── IEEE 754 float conversion ───────────────────────────────────────────── */
@@ -841,27 +989,113 @@ static uint64_t extract_mantissa(const bigint_t *a, int mant, int *out_exp)
     return m;
 }
 
-#if LDBL_MANT_DIG > 64
+#if (LDBL_MANT_DIG > 64) || defined(WIGNERNJ_HAVE_QUADMATH)
 /*
- * Extract the 64 bits of `a` immediately below the top 64 bits, normalized
- * so that bit 63 of the result corresponds to bit (n-65) of `a`.
- * The positional value of the result is:  return_value * 2^(n-128).
- * Requires n > 64 and no rounding overflow in the caller's extract_mantissa.
+ * Extract a 64-bit window [pos .. pos+63] from `a` (pos >= 0).
  */
-static uint64_t lo64_from_words(const bigint_t *a, int n)
+static uint64_t extract_word_at(const bigint_t *a, int pos)
 {
-    int lo_top = n - 65;   /* 0-indexed bit position of the top of the second group */
-    if (lo_top < 64) {
-        uint64_t w0 = (a->size > 0) ? a->words[0] : 0;
-        return (lo_top < 63) ? (w0 << (63 - lo_top)) : w0;
-    } else {
-        int word_hi = lo_top / 64;
-        int off_hi  = lo_top % 64;
-        uint64_t wh = (word_hi   < (int)a->size) ? a->words[word_hi]     : 0;
-        uint64_t wl = (word_hi-1 < (int)a->size) ? a->words[word_hi - 1] : 0;
-        return (off_hi == 63) ? wh
-                              : ((wh << (63 - off_hi)) | (wl >> (off_hi + 1)));
+    size_t ws = (size_t)(pos / 64);
+    int    bs = pos % 64;
+    uint64_t lo = (ws < a->size) ? a->words[ws] : 0;
+    uint64_t hi;
+    if (bs == 0) return lo;
+    hi = (ws + 1 < a->size) ? a->words[ws + 1] : 0;
+    return (lo >> bs) | (hi << (64 - bs));
+}
+
+/*
+ * Extract the top `mant` bits (64 < mant <= 128) of `a` into the 128-bit
+ * integer (out_hi * 2^64 + out_lo), applying exact IEEE 754
+ * round-to-nearest-even using all discarded round and sticky bits.
+ * Sets *out_exp so that the rounded value equals
+ *   (out_hi * 2^64 + out_lo) * 2^(*out_exp).
+ *
+ * Shared between 128-bit long double (aarch64/ppc64le/riscv64/s390x) and
+ * libquadmath __float128 (mant = 113), giving both true 0.5-ulp rounding
+ * and ensuring the extractor is exercised on x86-64 quadmath CI builds.
+ */
+static void extract_mantissa_128(const bigint_t *a, int mant,
+                                 uint64_t *out_hi, uint64_t *out_lo,
+                                 int *out_exp)
+{
+    int n = bigint_bit_length(a);
+    int shift, hi_bits, round_bit, sticky, i;
+    uint64_t m_hi, m_lo;
+
+    if (n == 0) {
+        *out_hi  = 0;
+        *out_lo  = 0;
+        *out_exp = 0;
+        return;
     }
+
+    shift    = n - mant;
+    *out_exp = shift;
+
+    if (shift <= 0) {
+        int s = -shift; /* 0 <= s < mant <= 128 */
+        uint64_t w0 = a->words[0];
+        uint64_t w1 = (a->size > 1) ? a->words[1] : 0;
+        if (s == 0) {
+            m_lo = w0;
+            m_hi = w1;
+        } else if (s < 64) {
+            m_hi = (w1 << s) | (w0 >> (64 - s));
+            m_lo = w0 << s;
+        } else if (s == 64) {
+            m_hi = w0;
+            m_lo = 0;
+        } else {
+            /* s > 64 implies n = mant - s <= 63, so w1 == 0. */
+            m_hi = w0 << (s - 64);
+            m_lo = 0;
+        }
+        *out_hi = m_hi;
+        *out_lo = m_lo;
+        return;
+    }
+
+    m_lo    = extract_word_at(a, shift);
+    m_hi    = extract_word_at(a, shift + 64);
+    hi_bits = mant - 64;
+    if (hi_bits < 64)
+        m_hi &= (((uint64_t)1 << hi_bits) - 1);
+
+    {
+        int rw = (shift - 1) / 64, rb = (shift - 1) % 64;
+        round_bit = ((size_t)rw < a->size)
+                    ? (int)((a->words[rw] >> rb) & 1) : 0;
+    }
+
+    sticky = 0;
+    if (shift >= 2) {
+        int sw = (shift - 2) / 64, sb = (shift - 2) % 64;
+        uint64_t mask = (sb == 63) ? UINT64_MAX
+                                   : (((uint64_t)1 << (sb + 1)) - 1);
+        if ((size_t)sw < a->size)
+            sticky = (a->words[sw] & mask) != 0;
+        for (i = 0; i < sw && !sticky; i++)
+            sticky = (a->words[i] != 0);
+    }
+
+    if (round_bit && (sticky || (m_lo & 1))) {
+        m_lo++;
+        if (m_lo == 0) {
+            m_hi++;
+            if (hi_bits < 64 && (m_hi >> hi_bits)) {
+                m_lo = (m_hi & 1u) << 63;
+                m_hi >>= 1;
+                (*out_exp)++;
+            } else if (hi_bits == 64 && m_hi == 0) {
+                m_hi = (uint64_t)1 << 63;
+                (*out_exp)++;
+            }
+        }
+    }
+
+    *out_hi = m_hi;
+    *out_lo = m_lo;
 }
 #endif
 
@@ -893,26 +1127,29 @@ double bigint_frexp(const bigint_t *a, int *out_exp)
 
 long double bigint_frexpl(const bigint_t *a, int *out_exp)
 {
-    int mant = (LDBL_MANT_DIG <= 64) ? LDBL_MANT_DIG : 64;
-    int exp2; uint64_t m;
     if (a->size == 0) { *out_exp = 0; return 0.0L; }
-    m = extract_mantissa(a, mant, &exp2);
-    *out_exp = exp2 + mant;
 #if LDBL_MANT_DIG > 64
     {
-        /* For quad-precision long double: add a second 64-bit chunk below the top 64.
-         * Contribution to the normalized mantissa is always m_lo * 2^-128
-         * (since *out_exp = exp2+64 = n, so dividing by 2^n shifts by -n,
-         *  and the lower bits sit at 2^(n-128), giving 2^(n-128)/2^n = 2^-128). */
-        int n = bigint_bit_length(a);
-        long double result = ldexpl((long double)m, -mant);
-        if (n > 64 && exp2 == n - 64) {
-            result += ldexpl((long double)lo64_from_words(a, n), -128);
-        }
-        return result;
+        int exp2;
+        uint64_t m_hi, m_lo;
+        long double hi_part, lo_part;
+        extract_mantissa_128(a, LDBL_MANT_DIG, &m_hi, &m_lo, &exp2);
+        *out_exp = exp2 + LDBL_MANT_DIG;
+        /* Split m_lo into two 32-bit halves so each integer->long double
+         * conversion fits in <= 49 bits (exact even on 106-bit IBM
+         * double-double as well as 113-bit IEEE binary128). */
+        hi_part = ldexpl((long double)m_hi, 64 - LDBL_MANT_DIG);
+        lo_part = ldexpl((long double)(m_lo >> 32), 32 - LDBL_MANT_DIG)
+                + ldexpl((long double)(m_lo & 0xFFFFFFFFULL), -LDBL_MANT_DIG);
+        return hi_part + lo_part;
     }
 #else
-    return ldexpl((long double)m, -mant);
+    {
+        int exp2;
+        uint64_t m = extract_mantissa(a, LDBL_MANT_DIG, &exp2);
+        *out_exp = exp2 + LDBL_MANT_DIG;
+        return ldexpl((long double)m, -LDBL_MANT_DIG);
+    }
 #endif
 }
 
@@ -925,66 +1162,50 @@ double bigint_to_double(const bigint_t *a)
 }
 
 #ifdef WIGNERNJ_HAVE_QUADMATH
-/*
- * Build the float128 value by Horner-style evaluation of the top up to
- * three 64-bit words: r = w[size-1]*2^128 + w[size-2]*2^64 + w[size-3], scaled
- * by 2^((size-3)*64).  192 bits of input feed a 113-bit mantissa, so the
- * top-bit retention is unconditional and the bottom ~79 bits are truncated
- * by the float128 add itself (round-to-nearest-even).  Sticky bits below
- * the top three words are not preserved, so a tied half-ulp result may
- * round to even either way; this is within the 2-ulp tolerance the
- * verification harness uses for every precision.
- */
-static __float128 bigint_top_float128(const bigint_t *a, int *out_exp)
-{
-    if (a->size == 0) { *out_exp = 0; return 0.0Q; }
-    size_t k = (a->size >= 3) ? (a->size - 3) : 0;
-    __float128 r = 0.0Q;
-    for (size_t i = a->size; i-- > k; ) {
-        r = r * 0x1.0p64Q + (__float128)a->words[i];
-    }
-    *out_exp = (int)k * 64;
-    return r;
-}
-
 __float128 bigint_to_float128(const bigint_t *a)
 {
-    int e;
-    __float128 r = bigint_top_float128(a, &e);
-    return ldexpq(r, e);
+    int exp2;
+    uint64_t m_hi, m_lo;
+    __float128 sig;
+    if (a->size == 0) return 0.0Q;
+    extract_mantissa_128(a, 113, &m_hi, &m_lo, &exp2);
+    sig = (__float128)m_hi * 0x1.0p64Q + (__float128)m_lo;
+    return ldexpq(sig, exp2);
 }
 
 __float128 bigint_frexp_q(const bigint_t *a, int *out_exp)
 {
-    int e;
-    __float128 r = bigint_top_float128(a, &e);
+    int exp2;
+    uint64_t m_hi, m_lo;
+    __float128 sig;
     if (a->size == 0) { *out_exp = 0; return 0.0Q; }
-    int e2;
-    __float128 mant = frexpq(r, &e2);
-    *out_exp = e + e2;
-    return mant;
+    extract_mantissa_128(a, 113, &m_hi, &m_lo, &exp2);
+    *out_exp = exp2 + 113;
+    sig = (__float128)m_hi * 0x1.0p64Q + (__float128)m_lo;
+    return ldexpq(sig, -113);
 }
 #endif /* WIGNERNJ_HAVE_QUADMATH */
 
 long double bigint_to_long_double(const bigint_t *a)
 {
-    int mant = (LDBL_MANT_DIG <= 64) ? LDBL_MANT_DIG : 64;
-    int exp2; uint64_t m;
     if (a->size == 0) return 0.0L;
-    m = extract_mantissa(a, mant, &exp2);
 #if LDBL_MANT_DIG > 64
     {
-        /* For quad-precision long double: add a second 64-bit chunk.
-         * m's positional value is m * 2^exp2; the lower chunk adds m_lo * 2^(n-128). */
-        int n = bigint_bit_length(a);
-        long double hi = ldexpl((long double)m, exp2);
-        if (n > 64 && exp2 == n - 64) {
-            hi += ldexpl((long double)lo64_from_words(a, n), n - 128);
-        }
-        return hi;
+        int exp2;
+        uint64_t m_hi, m_lo;
+        long double sig;
+        extract_mantissa_128(a, LDBL_MANT_DIG, &m_hi, &m_lo, &exp2);
+        sig = ldexpl((long double)m_hi, 64)
+            + ldexpl((long double)(m_lo >> 32), 32)
+            + (long double)(m_lo & 0xFFFFFFFFULL);
+        return ldexpl(sig, exp2);
     }
 #else
-    return ldexpl((long double)m, exp2);
+    {
+        int exp2;
+        uint64_t m = extract_mantissa(a, LDBL_MANT_DIG, &exp2);
+        return ldexpl((long double)m, exp2);
+    }
 #endif
 }
 
