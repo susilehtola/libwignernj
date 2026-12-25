@@ -138,6 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pkg-config files with absolute install directories.**  An absolute
   `CMAKE_INSTALL_LIBDIR` or `CMAKE_INSTALL_INCLUDEDIR` was appended to
   `${prefix}`, giving paths such as `/usr//usr/lib64`.
+- **`find_package(wignernj)` with a non-default include directory.**  The
+  exported `wignernj::wignernj` target always pointed at
+  `<prefix>/include`; it now follows `CMAKE_INSTALL_INCLUDEDIR`.
 - **Use through `add_subdirectory()`.**  The tests and examples took the
   include directory and `PYTHONPATH` from the parent project; they now
   use libwignernj's own directories.
