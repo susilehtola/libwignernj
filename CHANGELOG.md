@@ -130,6 +130,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-lwignernj`) and omitted the C prototypes of `gaunt_real`, and the
   prime-table `#error` messages referred to a
   `--limit` option that `tools/gen_prime_table.py` does not have.
+- **Default CMake configuration without a Fortran compiler.**  With
+  `WIGNERNJ_BUILD_FORTRAN` and `WIGNERNJ_BUILD_EXAMPLES` at their default
+  `ON`, the Fortran examples were added even when no Fortran compiler was
+  found, and CMake stopped with "Cannot determine link language".  They
+  are now skipped together with the Fortran interface.
+- **pkg-config files with absolute install directories.**  An absolute
+  `CMAKE_INSTALL_LIBDIR` or `CMAKE_INSTALL_INCLUDEDIR` was appended to
+  `${prefix}`, giving paths such as `/usr//usr/lib64`.
+- **Use through `add_subdirectory()`.**  The tests and examples took the
+  include directory and `PYTHONPATH` from the parent project; they now
+  use libwignernj's own directories.
 
 ### Changed
 - **Citation updated to the published journal reference.**  The

@@ -18,14 +18,14 @@ endif()
 add_executable(example_c c/all_symbols.c)
 target_link_libraries(example_c PRIVATE wignernj ${LIBM_LINK})
 target_include_directories(example_c PRIVATE
-    ${CMAKE_SOURCE_DIR}/include)
+    ${PROJECT_SOURCE_DIR}/include)
 add_test(NAME example_c COMMAND example_c)
 
 # Real-basis l_z built from the real <-> complex change of basis.
 add_executable(example_real_basis_lz c/real_basis_lz.c)
 target_link_libraries(example_real_basis_lz PRIVATE wignernj ${LIBM_LINK})
 target_include_directories(example_real_basis_lz PRIVATE
-    ${CMAKE_SOURCE_DIR}/include)
+    ${PROJECT_SOURCE_DIR}/include)
 add_test(NAME example_real_basis_lz COMMAND example_real_basis_lz)
 
 # __float128 / libquadmath demo (requires WIGNERNJ_BUILD_QUADMATH=ON).
@@ -33,7 +33,7 @@ if(WIGNERNJ_BUILD_QUADMATH)
     add_executable(example_quadmath_c c/quadmath.c)
     target_link_libraries(example_quadmath_c PRIVATE wignernj ${LIBM_LINK})
     target_include_directories(example_quadmath_c PRIVATE
-        ${CMAKE_SOURCE_DIR}/include)
+        ${PROJECT_SOURCE_DIR}/include)
     add_test(NAME example_quadmath_c COMMAND example_quadmath_c)
 endif()
 
@@ -59,7 +59,7 @@ if(WIGNERNJ_BUILD_CXX_TESTS)
             CXX_EXTENSIONS        OFF)
         target_link_libraries(example_cpp PRIVATE wignernj ${LIBM_LINK})
         target_include_directories(example_cpp PRIVATE
-            ${CMAKE_SOURCE_DIR}/include)
+            ${PROJECT_SOURCE_DIR}/include)
         add_test(NAME example_cpp COMMAND example_cpp)
 
         # Real-basis l_z C++ parallel.
@@ -71,7 +71,7 @@ if(WIGNERNJ_BUILD_CXX_TESTS)
         target_link_libraries(example_real_basis_lz_cpp
             PRIVATE wignernj ${LIBM_LINK})
         target_include_directories(example_real_basis_lz_cpp PRIVATE
-            ${CMAKE_SOURCE_DIR}/include)
+            ${PROJECT_SOURCE_DIR}/include)
         add_test(NAME example_real_basis_lz_cpp
             COMMAND example_real_basis_lz_cpp)
 
@@ -88,7 +88,7 @@ if(WIGNERNJ_BUILD_CXX_TESTS)
             target_link_libraries(example_quadmath_cpp
                 PRIVATE wignernj ${LIBM_LINK})
             target_include_directories(example_quadmath_cpp PRIVATE
-                ${CMAKE_SOURCE_DIR}/include)
+                ${PROJECT_SOURCE_DIR}/include)
             add_test(NAME example_quadmath_cpp COMMAND example_quadmath_cpp)
         endif()
     else()
@@ -97,7 +97,9 @@ if(WIGNERNJ_BUILD_CXX_TESTS)
 endif()
 
 # ── Fortran example ──────────────────────────────────────────────────────
-if(WIGNERNJ_BUILD_FORTRAN)
+# WIGNERNJ_BUILD_FORTRAN defaults to ON even without a Fortran compiler,
+# so test for the library target as well.
+if(WIGNERNJ_BUILD_FORTRAN AND TARGET wignernj_f03)
     add_executable(example_fortran fortran/all_symbols.f90)
     target_link_libraries(example_fortran
         PRIVATE wignernj_f03 wignernj ${LIBM_LINK})
@@ -136,18 +138,17 @@ if(WIGNERNJ_BUILD_PYTHON AND TARGET _wignernj)
         add_test(NAME example_python
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/python/all_symbols.py)
-        # The compiled _wignernj extension lands in the build root; the
-        # Python source tree (`wignernj/__init__.py`) lives at the project
-        # root.  Both paths must be on PYTHONPATH for `import wignernj`
-        # to resolve to the just-built extension.
+        # The top-level CMakeLists.txt puts both the compiled extension
+        # and a copy of __init__.py in <build>/wignernj, so the build
+        # directory is the only path `import wignernj` needs.
         set_tests_properties(example_python PROPERTIES
-            ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}:${CMAKE_SOURCE_DIR}")
+            ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}")
 
         # Real-basis l_z Python parallel.
         add_test(NAME example_real_basis_lz_python
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/python/real_basis_lz.py)
         set_tests_properties(example_real_basis_lz_python PROPERTIES
-            ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}:${CMAKE_SOURCE_DIR}")
+            ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}")
     endif()
 endif()
