@@ -39,7 +39,7 @@ foreach(test_name ${C_UNIT_TESTS})
     target_link_libraries(${test_name} PRIVATE wignernj ${LIBM_LINK})
     target_include_directories(${test_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include
     )
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
@@ -51,7 +51,7 @@ if(NOT WIN32)
     target_link_libraries(test_oom PRIVATE wignernj ${LIBM_LINK})
     target_include_directories(test_oom PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include
     )
     add_test(NAME test_oom COMMAND test_oom)
 endif()
@@ -77,7 +77,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
     target_link_libraries(test_warmup PRIVATE wignernj ${LIBM_LINK} dl)
     target_include_directories(test_warmup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include
     )
     add_test(NAME test_warmup COMMAND test_warmup)
 endif()
@@ -93,7 +93,7 @@ if(WIGNERNJ_BUILD_CXX_TESTS)
         target_link_libraries(test_cpp PRIVATE wignernj ${LIBM_LINK})
         target_include_directories(test_cpp PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_SOURCE_DIR}/include
+            ${PROJECT_SOURCE_DIR}/include
         )
         set_property(TARGET test_cpp PROPERTY CXX_STANDARD 11)
         add_test(NAME test_cpp COMMAND test_cpp)
@@ -109,7 +109,7 @@ if(WIGNERNJ_BUILD_QUADMATH)
     target_link_libraries(test_quadmath PRIVATE wignernj quadmath ${LIBM_LINK})
     target_include_directories(test_quadmath PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include
     )
     add_test(NAME test_quadmath COMMAND test_quadmath)
 endif()
@@ -121,7 +121,7 @@ if(WIGNERNJ_BUILD_MPFR)
     target_link_libraries(test_mpfr PRIVATE wignernj)
     target_include_directories(test_mpfr PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include
     )
     add_test(NAME test_mpfr COMMAND test_mpfr)
 endif()

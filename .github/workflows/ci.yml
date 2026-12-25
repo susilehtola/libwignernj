@@ -385,6 +385,25 @@ jobs:
       - name: Test downstream detection (static, C + C++ + Fortran)
         run: tests/cmake_downstream/run.sh --static --with-fortran
 
+      # Every other Fortran-less cell passes WIGNERNJ_BUILD_FORTRAN=OFF, so
+      # this is the only check that the default ON degrades gracefully.
+      - name: Default options without a Fortran compiler
+        run: |
+          cmake -S . -B build-nofc -DCMAKE_Fortran_COMPILER=NOTFOUND
+          cmake --build build-nofc --parallel
+          ctest --test-dir build-nofc --output-on-failure --parallel
+
+      - name: pkg-config files with absolute install directories
+        run: |
+          cmake -S . -B build-abs \
+            -DCMAKE_INSTALL_PREFIX=/opt/w \
+            -DCMAKE_INSTALL_LIBDIR=/opt/w-lib/lib \
+            -DCMAKE_INSTALL_INCLUDEDIR=/opt/w-dev/include
+          for pc in libwignernj libwignernj_f03; do
+            grep -qx 'libdir=/opt/w-lib/lib' build-abs/$pc.pc
+            grep -qx 'includedir=/opt/w-dev/include' build-abs/$pc.pc
+          done
+
   # ── Address and undefined-behaviour sanitizers ────────────────────────────
   sanitize:
     name: "Ubuntu / Clang / ASAN+UBSAN"

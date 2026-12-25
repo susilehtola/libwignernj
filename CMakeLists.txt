@@ -116,13 +116,25 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # (STATUS_DLL_NOT_FOUND).  Co-locate every runtime output in a single
 # directory so the in-tree tests resolve the library naturally.  The
 # Linux/macOS layout is left untouched: rpath/runpath already takes
-# care of in-tree resolution there, and downstream tooling such as
-# benchmarks/Makefile expects libwignernj.so directly under build/.
+# care of in-tree resolution there, and the commands in
+# benchmarks/README.md expect the library directly under build/.
 if(WIN32)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 endif()
 
 include(GNUInstallDirs)
+
+# Directories for the pkg-config files.  GNUInstallDirs allows absolute
+# paths here (NixOS, Guix and some distro macros pass them), and those
+# must not be prefixed; relative ones keep ${prefix} so that the .pc files
+# stay relocatable.
+foreach(_dir LIBDIR INCLUDEDIR)
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_${_dir}}")
+        set(WIGNERNJ_PC_${_dir} "${CMAKE_INSTALL_${_dir}}")
+    else()
+        set(WIGNERNJ_PC_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
+    endif()
+endforeach()
 
 # Core C library.  The bigint backend is selected at configure time:
 # the schoolbook src/bigint.c is the default; the FLINT backend

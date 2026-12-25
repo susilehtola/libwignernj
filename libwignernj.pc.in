@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Susi Lehtola
 prefix=@CMAKE_INSTALL_PREFIX@
 exec_prefix=${prefix}
-libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+libdir=@WIGNERNJ_PC_LIBDIR@
+includedir=@WIGNERNJ_PC_INCLUDEDIR@
 
 Name: libwignernj
 Description: Exact Wigner 3j/6j/9j symbols and related coefficients via prime factorization
