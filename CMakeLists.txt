@@ -124,15 +124,23 @@ endif()
 
 include(GNUInstallDirs)
 
+# Where the Fortran .mod files go.  Distributions disagree: the default
+# keeps them next to the C headers, while Fedora wants a compiler-specific
+# directory (/usr/lib64/gfortran/modules).
+set(WIGNERNJ_INSTALL_MODDIR "${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran"
+    CACHE STRING
+    "Fortran .mod install directory (relative to CMAKE_INSTALL_PREFIX, or absolute)")
+
 # Directories for the pkg-config files.  GNUInstallDirs allows absolute
 # paths here (NixOS, Guix and some distro macros pass them), and those
 # must not be prefixed; relative ones keep ${prefix} so that the .pc files
 # stay relocatable.
-foreach(_dir LIBDIR INCLUDEDIR)
-    if(IS_ABSOLUTE "${CMAKE_INSTALL_${_dir}}")
-        set(WIGNERNJ_PC_${_dir} "${CMAKE_INSTALL_${_dir}}")
+foreach(_var CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR WIGNERNJ_INSTALL_MODDIR)
+    string(REGEX REPLACE "^.*_INSTALL_" "WIGNERNJ_PC_" _pc_var ${_var})
+    if(IS_ABSOLUTE "${${_var}}")
+        set(${_pc_var} "${${_var}}")
     else()
-        set(WIGNERNJ_PC_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
+        set(${_pc_var} "\${prefix}/${${_var}}")
     endif()
 endforeach()
 
@@ -390,7 +398,7 @@ if(WIGNERNJ_BUILD_FORTRAN)
         # find `use wignernj` automatically.
         target_include_directories(wignernj_f03 INTERFACE
             $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/fortran_modules>
-            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran>
+            $<INSTALL_INTERFACE:${WIGNERNJ_INSTALL_MODDIR}>
         )
         install(TARGETS wignernj_f03
             EXPORT  wignernjTargets
@@ -399,7 +407,7 @@ if(WIGNERNJ_BUILD_FORTRAN)
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         )
         install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fortran_modules/
-                DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran)
+                DESTINATION ${WIGNERNJ_INSTALL_MODDIR})
 
         # pkg-config file for the Fortran wrapper -- exposes the
         # .mod-file directory via -I and depends transitively on the C

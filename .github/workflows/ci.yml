@@ -402,6 +402,7 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$W/out" \
             -DCMAKE_INSTALL_LIBDIR="$W/lib-out/lib" \
             -DCMAKE_INSTALL_INCLUDEDIR="$W/dev-out/include" \
+            -DWIGNERNJ_INSTALL_MODDIR="$W/mod-out/modules" \
             -DWIGNERNJ_BUILD_TESTS=OFF -DWIGNERNJ_BUILD_EXAMPLES=OFF
           cmake --build build-abs --parallel
           cmake --install build-abs
@@ -409,6 +410,8 @@ jobs:
             grep -qx "libdir=$W/lib-out/lib" "$W/lib-out/lib/pkgconfig/$pc.pc"
             grep -qx "includedir=$W/dev-out/include" "$W/lib-out/lib/pkgconfig/$pc.pc"
           done
+          test -f "$W/mod-out/modules/wignernj.mod"
+          grep -qx "moddir=$W/mod-out/modules" "$W/lib-out/lib/pkgconfig/libwignernj_f03.pc"
           cmake -S tests/cmake_downstream -B build-abs-down \
             -Dwignernj_DIR="$W/lib-out/lib/cmake/wignernj" -DWITH_FORTRAN=ON
           cmake --build build-abs-down --parallel

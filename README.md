@@ -64,6 +64,7 @@ CMake options:
 | `WIGNERNJ_BUILD_MPFR` | `OFF` | MPFR arbitrary-precision interface |
 | `WIGNERNJ_BUILD_FLINT` | `OFF` | Use FLINT/GMP/MPFR for the bigint backend (instead of the in-tree schoolbook with Karatsuba) — sub-quadratic multiplication at large *j* via Toom-Cook / Schönhage--Strassen |
 | `WIGNERNJ_BUILD_COVERAGE` | `OFF` | Build with `--coverage -O0` for lcov / Codecov (gcc, clang) |
+| `WIGNERNJ_INSTALL_MODDIR` | `${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran` | Install directory for the Fortran `.mod` files; relative to `CMAKE_INSTALL_PREFIX`, or absolute |
 
 A separate preprocessor switch `-DBIGINT_FORCE_PORTABLE` (passed via
 `CMAKE_C_FLAGS`) forces the multiword-integer back-end onto its pure-C99
