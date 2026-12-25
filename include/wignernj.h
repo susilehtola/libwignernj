@@ -262,7 +262,7 @@ void wignernj_real_ylm_in_complex_ylm_l(int l, wignernj_cldouble_t *C_out);
  * that bound is guaranteed allocation-free.  Pass `N_max = 0` to size
  * the caches to the absolute prime-table ceiling
  * (`wignernj_max_factorial_arg() = 20020` in the default build, with
- * a memory cost of ~6 MB scratch + ~80 MB factorial cache per thread).
+ * a memory cost of ~1.5 MB scratch + ~95 MB factorial cache per thread).
  * Useful in benchmarks where the first-call lazy-init cost would
  * otherwise be observed, in hot loops where allocation overhead
  * matters, or in applications that prefer predictable up-front memory

@@ -149,8 +149,8 @@ __float128 v = wigner6j_q(4, 4, 4, 4, 4, 4);
 
 The Fortran module also exposes the corresponding `wigner3j_q`,
 `wigner6j_q`, ..., `gaunt_real_q` `bind(c)` interfaces and the real-valued
-convenience wrappers `w3jq`, `w6jq`, `w9jq`, `wcgq`, `wracahwq`, `wgauntq`,
-`wgaunt_realq` that take `real(real128)` arguments, plus
+convenience wrappers `w3jq`, `w6jq`, `w9jq`, `wcgq`, `wracahwq`, `wfanoxq`,
+`wgauntq`, `wgaunt_realq` that take `real(real128)` arguments, plus
 `wreal_ylm_in_complex_ylmq(l, c_out)` filling a
 `complex(c_float128_complex)` matrix.
 
@@ -234,20 +234,21 @@ pip install -e .                      # or build from a checkout
 ```python
 import wignernj
 
-wignernj.wigner3j(1, 1, 0, 0, 0, 0)             # integer 2*j form
-wignernj.wigner3j(0.5, 0.5, 1, 0.5, -0.5, 0)   # real half-integer form
+wignernj.wigner3j(1, 1, 0, 0, 0, 0)             # direct integer j form (-1/sqrt(3))
+wignernj.wigner3j(0.5, 0.5, 1, 0.5, -0.5, 0)   # real half-integer form (1/sqrt(6))
 wignernj.wigner6j(1, 1, 2, 1, 1, 2)
 wignernj.wigner9j(1, 1, 2, 1, 1, 2, 2, 2, 4)
 wignernj.clebsch_gordan(1, 1, 1, -1, 2, 0)
 wignernj.racah_w(1, 1, 2, 1, 2, 2)
 wignernj.fano_x(1, 1, 2,  1, 1, 2,  2, 2, 4)
-wignernj.gaunt(2, 1, 2, -1, 2, 0, precision='longdouble')
+wignernj.gaunt(2, 1, 2, -1, 2, 0, precision='float')
 wignernj.gaunt_real(2, 1, 2, -1, 0, 0)
 wignernj.real_ylm_in_complex_ylm(1)                  # 3x3 unitary real->complex Y matrix
 ```
 
-The optional `precision=` keyword selects `'float'`, `'double'` (default), or
-`'longdouble'`.  Arguments may be integers, floats, or `fractions.Fraction`.
+The optional `precision=` keyword selects `'float'` or `'double'` (default).
+Arguments are passed directly as quantum numbers (not `2*j`) and may be
+integers, floats, or `fractions.Fraction`.
 
 ## Fortran API
 
@@ -281,12 +282,11 @@ Link with `-lwignernj_f03 -lwignernj -lm`.
 
 ## Limits
 
-The prime list and its inverse-lookup index are hard-coded into the compiled
-library (≈49 kB of read-only data), which is what lets the library work with
-**no caller-side initialization step**.  The default sieve limit was chosen
-on a rule of thumb that ~50 kB is a reasonable upper bound for compile-time
-constant tables; the resulting prime table covers factorials up to 20020!,
-which translates to:
+The prime list, its inverse-lookup index, and a packed smallest-prime-factor
+table are hard-coded into the compiled library (≈129 kB of read-only data),
+which is what lets the library work with **no caller-side initialization
+step**.  At the default sieve limit (20011), the resulting prime table covers
+factorials up to 20020!, which translates to:
 
 - 3j / 6j / CG / Racah W / complex Gaunt / real Gaunt: j1+j2+j3 ≤ 20019 (equal-j: **j ≤ 6673**)
 - 9j / Fano X: equal-j **j ≤ 5004** (k-dependent triangle denominators reach (4j+1)!; Fano X delegates to the 9j pipeline)
@@ -299,9 +299,9 @@ rebuilding, at the cost of a proportionally larger compiled-in table.
 `MAX_FACTORIAL_ARG` in the same header is derived from the sieve limit, so
 contributors do not need to keep the two values in sync by hand.
 
-The 9j is also O(j³) in computation time (6j is O(j²), 3j is O(j² log j)), so
-evaluations with j > a few hundred can be slow: roughly 13 ms at j ~ 100 and
-10 s at j ~ 1000 on a single modern core.  See
+The 9j is O(j³) in computation time while 3j, 6j, CG, Racah W, and Gaunt are
+O(j²), so 9j evaluations with j > a few hundred can be slow: roughly 3 ms at
+j ~ 100 and ~1.5 s at j ~ 1000 on a single modern core.  See
 [docs/reference.md](docs/reference.md#limitations) for the derivation and a
 fuller timing table.
 

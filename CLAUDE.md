@@ -42,7 +42,7 @@ cmake -B build -DWIGNERNJ_BUILD_PYTHON=ON && cmake --build build
 cmake -B build -DWIGNERNJ_BUILD_MPFR=ON && cmake --build build
 
 # libquadmath / __float128 binary128 interface
-cmake -B build -DWIGNERNJ_WIGNERNJ_BUILD_QUADMATH=ON && cmake --build build
+cmake -B build -DWIGNERNJ_BUILD_QUADMATH=ON && cmake --build build
 
 # FLINT bigint backend (closes large-j speed gap; replaces in-tree schoolbook+Karatsuba)
 cmake -B build -DWIGNERNJ_BUILD_FLINT=ON && cmake --build build
@@ -55,34 +55,34 @@ Every public symbol function follows the same pipeline:
 1. **Selection rules** — return `is_zero=1` immediately if violated.
 2. **`wigner*_exact()`** (internal, in `src/wigner3j.c` etc.) — produces a `wignernj_exact_t`:
    - Builds the outer sqrt-factor as a `pfrac_t` (prime-factored rational representing the argument under the outer square root — triangle Δ coefficients and m-dependent factorials for 3j; four triangle Δ's for 6j).
-   - Two-pass Racah sum: pass 1 finds `lcm_exp[i]` (max Legendre valuation per prime across all sum terms); pass 2 converts each term to a `bigint_t` scaled integer and accumulates the signed sum.
-   - Calls `pfrac_to_sqrt_rational()` to split the outer pfrac into `int_num`, `int_den`, `sqrt_num`, `sqrt_den` bigints.
-3. **`wignernj_exact_to_{float,double,long_double,float128}()`** (in `src/wigner_exact.c`) — the only floating-point step: `sign * sum * int_num / int_den * sqrt(sqrt_num / sqrt_den)`. The `_float128` variant is gated on `WIGNERNJ_HAVE_QUADMATH` (set by `-DWIGNERNJ_WIGNERNJ_BUILD_QUADMATH=ON`).
+   - Racah sum: for 6j, every Racah term `(s+1)! / prod(...)!` is already an integer (`LCM == 1`), so only the single seed term `T_{s_min}` is factored and advanced via fused `bigint_mul_div_u64_exact`; for 3j and Gaunt, Pass 1 walks `g_spf_pack` in $O(j \log\log j)$ to accumulate `lcm_exp`, Pass 2 advances the seed via `bigint_mul_div_u64_exact`, and `-2 * lcm_exp` is folded directly into `outer->exp` so the $\Theta(j \log j)$ LCM cancels algebraically against the outer factorials before bigint materialisation (keeping every intermediate bigint strictly $\Theta(j)$-bit).
+   - Calls `pfrac_to_sqrt_rational_ws()` to split the outer pfrac into `int_num`, `int_den`, `sqrt_num`, `sqrt_den` bigints.
+3. **`wignernj_exact_to_{float,double,long_double,float128}()`** (in `src/wigner_exact.c`) — the only floating-point step: `sign * sum * int_num / int_den * sqrt(sqrt_num / sqrt_den)`. The `_float128` variant is gated on `WIGNERNJ_HAVE_QUADMATH` (set by `-DWIGNERNJ_BUILD_QUADMATH=ON`).
 
 The 9j symbol is implemented as a sum over the intermediate quantum number `k` of products of three 6j exact-path evaluations. At each `k` the three k-dependent Δ factors each appear twice (making them Δ² = rational), and the six k-independent Δ factors form the outer sqrt(C). This enables the same `sqrt(C) × exact_integer` structure as 3j and 6j.
 
-Clebsch-Gordan, Racah W, and Fano X are thin wrappers over the Wigner symbols (CG and Racah W over 3j and 6j respectively; Fano X over 9j with four `sqrt(2j+1)` factors folded into the existing prime-decomposed outer-sqrt tuple). Gaunt has its own exact arithmetic pipeline: it builds a single combined `pfrac_t` for `[Δ(l1,l2,l3)]² × (li!)² × m-factorials × (2li+1)/4`, runs two independent Racah sums (for m=(0,0,0) and m=(m1,m2,m3)), multiplies the sums as bigints, and applies `1/sqrt(π)` only at the final float conversion.
+Clebsch-Gordan, Racah W, and Fano X are thin wrappers over the Wigner symbols (CG and Racah W over 3j and 6j respectively; Fano X over 9j with four `sqrt(2j+1)` factors folded into the existing prime-decomposed outer-sqrt tuple). Gaunt has its own exact arithmetic pipeline: it algebraically folds the closed-form `(l1 l2 l3; 0 0 0)` factor directly into the outer `pfrac_t` (cancelling `(l1! l2! l3!)` identically), runs zero Racah sums when `m=(0,0,0)` and a single Racah sum for general `m=(m1,m2,m3)` with `-2 * lcmm` folded into `outer`, and applies `1/sqrt(π)` only at the final float conversion.
 
 ## Module responsibilities
 
 | File | Role |
 |------|------|
-| `src/primes.c` | `legendre_valuation(n, pi)` = v_p(n!) via Legendre's formula. The prime list is hard-coded into the compiled library by `#include "prime_table.inc"`, generated at build time by `tools/gen_prime_table.py` (the runtime sieve was removed in 0.2.0) |
-| `src/bigint.c` | Default in-tree backend: unsigned multiword integer (little-endian `uint64_t` words) + sign; schoolbook multiplication below `KARATSUBA_THRESHOLD` (default 32 limbs), Karatsuba above; `bigint_to_{float,double,long_double}` with correct IEEE 754 round-to-nearest, plus `bigint_to_float128` / `bigint_frexp_q` (gated on `WIGNERNJ_HAVE_QUADMATH`) using top-3-words Horner-style binary128 evaluation |
-| `src/bigint_flint.c` | Optional FLINT backend (gated on `WIGNERNJ_BUILD_FLINT`): the same bigint API delegated to FLINT's `fmpz_t`. Floating-point conversions go through MPFR for correct rounding; binary128 uses `mpfr_get_float128`. Replaces (does not augment) `bigint.c` when enabled |
+| `src/primes.c` | `legendre_valuation(n, pi)` = v_p(n!) via Legendre's formula. The prime list (`g_primes`), prime-counting table (`g_pi_table[MAX_FACTORIAL_ARG+1]`), and packed smallest-prime-factor table (`g_spf_pack[MAX_FACTORIAL_ARG+1]`) are hard-coded into the compiled library by `#include "prime_table.inc"`, generated by `tools/gen_prime_table.py` (the runtime sieve was removed in 0.2.0) |
+| `src/bigint.c` | Default in-tree backend: unsigned multiword integer (little-endian `uint64_t` words) + sign; schoolbook multiplication below `KARATSUBA_THRESHOLD` (default 32 limbs), Karatsuba above; fused low-to-high `bigint_mul_div_u64_exact` Hensel rational update; `bigint_to_{float,double,long_double}` and `bigint_to_float128` / `bigint_frexp_q` (gated on `WIGNERNJ_HAVE_QUADMATH`) with exact 0.5-ULP IEEE 754 round-to-nearest-even across 24-, 53-, 64-, and 113-bit significands |
+| `src/bigint_flint.c` | Optional FLINT backend (gated on `WIGNERNJ_BUILD_FLINT`): the same bigint API delegated to FLINT's `fmpz_t`. Floating-point conversions go through MPFR for correct rounding; binary128 extracts the 113-bit MPFR-rounded significand via `mpfr_get_z_2exp`. Replaces (does not augment) `bigint.c` when enabled |
 | `src/bigint_arith.h` | 64-bit arithmetic primitives (mul/add/sub/div with carry); native `__uint128_t` path on GCC/Clang/ICC, pure-C99 fallback (32×32 partial products, 64/32 long division) on other compilers including MSVC. `-DBIGINT_FORCE_PORTABLE` forces the fallback. |
-| `src/pfrac.c` | Prime-factored rational: signed `int exp[]` indexed by prime table index; `pfrac_mul_factorial` / `pfrac_div_factorial`; `pfrac_to_sqrt_rational` |
+| `src/pfrac.c` | Prime-factored rational: signed `int exp[]` indexed by prime table index; `pfrac_mul_factorial` / `pfrac_div_factorial` / `pfrac_add_factorial_scaled`; `pfrac_to_sqrt_rational` |
 | `src/wigner_exact.c` | `wignernj_exact_t` struct and `wignernj_exact_to_*` conversion |
-| `src/wigner3j.c` | `wigner3j_exact()` + public `wigner3j_f/wigner3j/wigner3j_l` (and `wigner3j_q` when built with `WIGNERNJ_WIGNERNJ_BUILD_QUADMATH=ON`) |
+| `src/wigner3j.c` | `wigner3j_exact()` + public `wigner3j_f/wigner3j/wigner3j_l` (and `wigner3j_q` when built with `WIGNERNJ_BUILD_QUADMATH=ON`) |
 | `src/wigner6j.c` | `wigner6j_exact()` + public variants |
-| `src/wigner9j.c` | `wigner9j_exact()` (sum over k of three 6j exact-path products) + public variants |
+| `src/wigner9j.c` | `wigner9j_exact()` (sum over k of three 6j Racah sums with Pass-2 k-recurrence) + public variants |
 | `src/clebsch.c` | `clebsch_gordan*`: CG via 3j, formula `(-1)^(j1-j2+M) sqrt(2J+1) * 3j(j1,j2,J;m1,m2,-M)` |
 | `src/racah.c` | `racah_w*`: Racah W via 6j, formula `(-1)^(j1+j2+J+j3) * 6j{j1,j2,j12;j3,J,j23}` |
 | `src/fano_x.c` | `fano_x*`: Fano X via 9j, formula `sqrt[(2j12+1)(2j34+1)(2j13+1)(2j24+1)] * 9j{j1,j2,j12;j3,j4,j34;j13,j24,J}` |
-| `src/gaunt.c` | `gaunt*`: own exact pipeline — combined pfrac for [Δ]²·factorials·normalization, two Racah sums multiplied as bigints, then `÷sqrt(π)` at float step |
+| `src/gaunt.c` | `gaunt*`: own exact pipeline — closed-form m=0 factor folded into `outer`, zero Racah sums at `m=(0,0,0)` and one Racah sum for general `m`, then `÷sqrt(π)` at float step |
 | `src/real_ylm_in_complex_ylm.c` | `wignernj_real_ylm_in_complex_ylm*`: fills the column-major `(2l+1)×(2l+1)` unitary `C` for `S = C Y` under the same real-Y convention as `gaunt_real`; direct entry-by-entry fill of `±1`, `±1/√2`, `±i/√2` — no Racah sum, no factorials |
 | `include/wignernj.h` | Public C API — all functions, `_f`/`/`_l` precisions |
-| `include/wignernj_quadmath.h` | libquadmath API — requires `WIGNERNJ_WIGNERNJ_BUILD_QUADMATH=ON`; declares `_q` (`__float128`) variant of every public symbol |
+| `include/wignernj_quadmath.h` | libquadmath API — requires `WIGNERNJ_BUILD_QUADMATH=ON`; declares `_q` (`__float128`) variant of every public symbol |
 | `include/wignernj_mpfr.h` | MPFR API — requires `WIGNERNJ_BUILD_MPFR=ON`; set precision on `rop` before calling |
 | `include/wignernj.hpp` | C++11 header-only wrapper (links `wignernj`): `wignernj::symbol3j<T>()`, real-valued overloads, `std::invalid_argument` for non-half-integer inputs |
 | `include/wignernj_quadmath.hpp` | C++11 `__float128` extension (requires `WIGNERNJ_BUILD_QUADMATH=ON`): explicit specialisations of every `wignernj::symbol3j<T>`/etc. template at `T = __float128`, plus a non-template `real_ylm_in_complex_ylm(int, wignernj_cfloat128_t *)` overload (`std::complex<__float128>` is not portable across standard libraries) |
@@ -94,7 +94,7 @@ Clebsch-Gordan, Racah W, and Fano X are thin wrappers over the Wigner symbols (C
 
 - **`exp[]` storage in `pfrac_t`**: exponent of prime `p_i` in the *argument* of the outer sqrt is stored directly as `exp[i] = v_p(numerator) - v_p(denominator)`. For the rational sum terms (no sqrt), exponents are exact integers stored as-is. The split is: even `exp[i]` → `p_i^(exp[i]/2)` goes into `int_num`/`int_den`; odd `exp[i]` → remaining `sqrt(p_i)` goes into `sqrt_num`/`sqrt_den`.
 - **`wignernj_exact_t` value**: `sign * sum * int_num / int_den * sqrt(sqrt_num / sqrt_den)` where `int_den` absorbs both the outer-sqrt integer denominator and the Racah sum LCM.
-- **`bigint_to_double` rounding**: extracts `DBL_MANT_DIG` bits with round-to-nearest-even using explicit round/sticky bits; `bigint_to_long_double` uses `LDBL_MANT_DIG` (80-bit extended: 64 on x86-64; double-equiv: 53 on MSVC/ARM; 128-bit quad: 113 on aarch64/POWER); `bigint_to_float128` Horner-evaluates the top three 64-bit words in `__float128` (192 input bits feeding a 113-bit mantissa), good to within 2 ulp at quad precision.
+- **`bigint_to_double` rounding**: extracts `DBL_MANT_DIG` bits with round-to-nearest-even using explicit round/sticky bits; `bigint_to_long_double` uses `LDBL_MANT_DIG` (80-bit extended: 64 on x86-64; double-equiv: 53 on MSVC/ARM; 128-bit quad: 113 on aarch64/POWER via `extract_mantissa_128`); `bigint_to_float128` shares `extract_mantissa_128` for exact 0.5-ULP IEEE 754 round-to-nearest-even to 113 bits.
 - **Factorial arguments as integers**: because the triangle condition forces `tj1+tj2+tj3` even, all `(tja ± tjb ± tmc)/2` expressions in the Racah sum are guaranteed integers. No runtime checks needed.
 - **SPDX headers**: every source file begins with `SPDX-License-Identifier: BSD-3-Clause` and `Copyright (c) 2026 Susi Lehtola` in the appropriate comment syntax.
 
