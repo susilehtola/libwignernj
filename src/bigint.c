@@ -158,7 +158,7 @@ void bigint_mul_u64(bigint_t *r, const bigint_t *a, uint64_t b)
 
 /*
  * Crossover below which schoolbook multiplication is faster than
- * Karatsuba.  Tuned via tools/bench_karatsuba.c on x86-64 GCC; the
+ * Karatsuba.  Tuned by microbenchmark on x86-64 GCC; the
  * exact value is not critical -- anywhere from ~16 to ~64 limbs gives
  * almost the same performance because the Karatsuba constant factor
  * is dominated by the schoolbook leaf at this size.  Overridable via

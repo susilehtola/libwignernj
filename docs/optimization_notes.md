@@ -36,11 +36,11 @@ ultimately merges); inspect `git log --grep` for the precise ranges.
 | (recent)               | Möller-Granlund division for non-divq backends    | no-divq AlgoD: +16–21% on 3j at j ≥ 200     |
 | (recent)               | Gaunt Pass-2 small-integer ratio recurrence       | 3.5–4.2× headline at l ≥ 50 across all backends |
 | (recent)               | Gaunt Pass-1 cache skip (peeled rolling buffer)   | small bench win + multi-MiB real-world cache savings |
-| (current)              | Eliminate Pass 1 in 6j & 9j (`T_s ∈ Z`, `LCM == 1`) + 9j k-recurrence & `s1 == 0` short-circuit | 6j 1.24–5.38×; 9j 2.52–12.31× across j = 1..100 |
-| (current)              | Packed `g_spf_pack` $O(j \log\log j)$ Pass 1 + fold `-2*lcm_exp` into `outer` in 3j/Gaunt/9j | cancels $\Theta(j \log j)$ LCM; 3j 1.35–8.70× (j = 5..4000) |
-| (current)              | Algebraic `m=(0,0,0)` closed-form folding in `gaunt.c` & `wigner3j.c` | Gaunt m=0: 2.66–800× (l = 2..2000); general Gaunt: 1.56–8.52× |
-| (current)              | Fused low-to-high `bigint_mul_div_u64_exact` + 128-bit `adc`/`sbb` + early carry exit in `bigint_add` + deferred `p=2` shift | eliminates division bottleneck & halves Pass-2 memory traffic on all architectures |
-| (current)              | Drop `O(N)` `s->terms` array from `wignernj_scratch_t` | saves ~180 MB per thread on `wignernj_warmup_to(0)` |
+| 0.8.1                  | Eliminate Pass 1 in 6j & 9j (`T_s ∈ Z`, `LCM == 1`) + 9j k-recurrence & `s1 == 0` short-circuit | 6j 1.24–5.38×; 9j 2.52–12.31× across j = 1..100 |
+| 0.8.1                  | Packed `g_spf_pack` $O(j \log\log j)$ Pass 1 + fold `-2*lcm_exp` into `outer` in 3j/Gaunt/9j | cancels $\Theta(j \log j)$ LCM; 3j 1.35–8.70× (j = 5..4000) |
+| 0.8.1                  | Algebraic `m=(0,0,0)` closed-form folding in `gaunt.c` & `wigner3j.c` | Gaunt m=0: 2.7× (l = 10) to 400–500× (l = 2000); general Gaunt: 1.56–8.52× |
+| 0.8.1                  | Fused low-to-high `bigint_mul_div_u64_exact` + 128-bit `adc`/`sbb` + early carry exit in `bigint_add` + deferred `p=2` shift | eliminates division bottleneck & halves Pass-2 memory traffic on all architectures |
+| 0.8.1                  | Drop `O(N)` `s->terms` array from `wignernj_scratch_t` | saves ~180 MB per thread on `wignernj_warmup_to(0)` |
 
 ## Optimisations that didn't land (and why)
 

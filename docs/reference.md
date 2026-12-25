@@ -6,8 +6,8 @@
 coefficients, Racah W-coefficients, Fano X-coefficients, and Gaunt
 coefficients.  All intermediate arithmetic is exact integer arithmetic
 using a prime-factorization representation; floating-point conversion
-happens only at the final step.  Results are accurate to the last bit
-of the chosen output precision.
+happens only at the final step.  Results are accurate to within a few
+units in the last place (ulp) of the chosen output precision.
 
 Algorithm: prime factorization of factorials (Dodds & Wiechers, *Comput.
 Phys. Commun.* **4**, 268, 1972;
@@ -334,6 +334,19 @@ double      gaunt  (int tl1, int tm1, int tl2, int tm2, int tl3, int tm3);
 long double gaunt_l(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3);
 ```
 
+### Real Gaunt
+
+The same integral over three real spherical harmonics `S_{l,m}`, in the
+Wikipedia / Condon–Shortley construction described in `wignernj.h`.  The
+`m` selection rule differs from the complex case: `m1 + m2 + m3 = 0` is
+not required.
+
+```c
+float       gaunt_real_f(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3);
+double      gaunt_real  (int tl1, int tm1, int tl2, int tm2, int tl3, int tm3);
+long double gaunt_real_l(int tl1, int tm1, int tl2, int tm2, int tl3, int tm3);
+```
+
 ### Real ↔ complex Y_lm basis-overlap matrix
 
 ```c
@@ -462,8 +475,8 @@ call more than once.
 
 ## C++ API
 
-Header-only; include `wignernj.hpp`.  No additional linking required.
-Requires C++11.
+Include `wignernj.hpp`.  The wrapper is header-only, but every function
+forwards to the C library, so link with `-lwignernj -lm`.  Requires C++11.
 
 ### Integer-argument form
 
@@ -575,7 +588,7 @@ std::vector<wignernj_cfloat128_t> Cv = wignernj::real_ylm_in_complex_ylm_q(l);
 
 Each intermediate bigint is converted with exact 0.5-ULP IEEE 754
 round-to-nearest-even to the 113-bit binary128 significand, so final
-quad-precision results are accurate to within 1–2 ulp.
+quad-precision results are accurate to within a few ulp.
 
 ---
 
@@ -776,10 +789,14 @@ conditionally compiled and only available with gfortran or Cray Fortran
 
 ### Fixed-width outputs
 
-The `double` functions are accurate to within 1 ULP of the true value for
-all inputs tested.  The exact-integer intermediate result is converted to
-floating-point with round-to-nearest-even using the correct number of
-mantissa bits (`DBL_MANT_DIG = 53`).
+Each exact integer factor is converted to floating-point with
+round-to-nearest-even using the correct number of mantissa bits
+(`DBL_MANT_DIG = 53` for `double`).  The few multiplications, divisions
+and square roots that then combine the factors each add a rounding error,
+so the result is not always the nearest representable number: over about
+310,000 random non-zero symbols with j ≤ 100, compared with binary128, the
+mean error is about 0.5 ulp and the largest below 5 ulp in `float`,
+`double` and x86-64 `long double` alike.
 
 The `long double` functions use `LDBL_MANT_DIG` bits:
 - 64 bits on x86-64 with glibc (80-bit extended precision)
@@ -842,7 +859,7 @@ and call `abort()`.  The check is unconditional (not gated on `NDEBUG`).
 The ceiling is **not architectural**: it is determined by the size of the
 compile-time prime table (`PRIME_SIEVE_LIMIT` in the auto-generated
 `src/prime_table_macros.h`) and can be raised by regenerating the table
-with `tools/gen_prime_table.py` for a larger sieve limit and rebuilding
+with a larger `LIMIT` in `tools/gen_prime_table.py` and rebuilding
 the library; `MAX_FACTORIAL_ARG` in the same header is derived from the
 sieve limit so the two stay in sync automatically.
 

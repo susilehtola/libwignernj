@@ -207,7 +207,7 @@ static void gaunt_3j_racah_sum(int tj1, int tj2, int tj3,
 
     /* Pass 2: incremental walk via fused bigint_mul_div_u64_exact. */
 #if MAX_FACTORIAL_ARG > 2642245
-#error "MAX_FACTORIAL_ARG too large for batched Gaunt-Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller --limit, or replace the batched mul/div in this loop with six single-factor calls"
+#error "MAX_FACTORIAL_ARG too large for batched Gaunt-Pass-2 ratio update (triple product would overflow uint64); regenerate the prime table with a smaller LIMIT in tools/gen_prime_table.py, or replace the batched mul/div in this loop with six single-factor calls"
 #endif
     bigint_set_zero(sum_pos);
     bigint_set_zero(sum_neg);

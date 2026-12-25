@@ -9,7 +9,8 @@ Racah W-coefficients, Fano X-coefficients, and Gaunt coefficients in C99.
 
 All intermediate arithmetic is exact integer arithmetic using a prime-factorization
 representation; floating-point conversion happens only at the final step.  Results
-are accurate to the last bit of the chosen output precision.
+are accurate to within a few units in the last place (ulp) of the chosen output
+precision, regardless of the size of the arguments.
 
 Algorithm: prime factorization of factorials (Dodds & Wiechers,
 Comput. Phys. Commun. **4**, 268, 1972;
@@ -294,7 +295,7 @@ factorials up to 20020!, which translates to:
 Exceeding these limits prints a diagnostic to stderr and aborts.  The ceiling is
 **not architectural**: it is set by the size of the compile-time prime table
 (`PRIME_SIEVE_LIMIT` in the auto-generated `src/prime_table_macros.h`) and can
-be raised by regenerating the table with `tools/gen_prime_table.py` and
+be raised by increasing `LIMIT` in `tools/gen_prime_table.py`, rerunning it and
 rebuilding, at the cost of a proportionally larger compiled-in table.
 `MAX_FACTORIAL_ARG` in the same header is derived from the sieve limit, so
 contributors do not need to keep the two values in sync by hand.
@@ -357,8 +358,9 @@ repository root; GitHub's "Cite this repository" button reads it.
   demos that mirror across all four bindings (e.g. `real_basis_lz.*`
   building the orbital `l_z` matrix in the real-Y basis); all built
   and run as ctest tests when `WIGNERNJ_BUILD_EXAMPLES=ON` (the default).
-- `tools/` — prime-table and source-list generators run at build time
-- `docs/` — extended reference and the descriptor paper
+- `tools/` — prime-table generator, consistency checks run in CI, and
+  packaging helpers
+- `docs/` — extended reference and optimisation notes
 
 ## License
 
