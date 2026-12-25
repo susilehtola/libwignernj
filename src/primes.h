@@ -12,12 +12,11 @@
  * library rather than building them at run time, so that no
  * caller-side initialisation step is required, the library is safe
  * to use from concurrent threads with no initialisation race, and
- * the tables live in read-only program data.  The default sieve
- * limit (20011) was chosen on a rule-of-thumb that ~50 kB is a
- * reasonable upper bound on hard-coded constant tables: at this
- * limit, g_primes[2263] of int (~9 kB) plus g_pi_table[20012] of
- * short (~40 kB) totals ~49 kB on a typical 64-bit target, while
- * still admitting angular momenta well beyond what most application
+ * the tables live in read-only program data.  At the default sieve
+ * limit (20011), g_primes[2263] of int (~9 kB), g_pi_table[20021] of
+ * wignernj_pi_t (~40 kB), and g_spf_pack[20021] of wignernj_spf_pack_t
+ * (~80 kB) total ~129 kB on a typical 64-bit target, while
+ * admitting angular momenta well beyond what most application
  * domains require (j <= 6673 for 3j/6j and j <= 5004 for 9j; see
  * below).  The table can be regenerated for a larger sieve limit at
  * the cost of a proportionally larger compiled-in table.
@@ -33,8 +32,8 @@
  *
  * Callers must never pass a factorial argument exceeding MAX_FACTORIAL_ARG.
  * pfrac_mul_factorial and pfrac_div_factorial abort with a diagnostic message
- * if this limit is exceeded.  pfrac_mul_int aborts if its argument exceeds
- * PRIME_SIEVE_LIMIT.
+ * if this limit is exceeded.  pfrac_mul_int likewise aborts if its argument
+ * exceeds MAX_FACTORIAL_ARG.
  *
  * Angular momentum limits implied by MAX_FACTORIAL_ARG
  * -----------------------------------------------------
@@ -57,31 +56,49 @@
  * elementary bigint operation already costs O(j).  Combined, the
  * end-to-end asymptotic per-symbol cost is:
  *
- *   6j / CG / Racah W / Gaunt / Gaunt-real       :  O(j^2)
- *   3j                                           :  O(j^2 log j)
+ *   3j / 6j / CG / Racah W / Gaunt / Gaunt-real  :  O(j^2)
  *   9j / Fano X                                  :  O(j^3)
  *
- * The 3j picks up the extra log because its Racah sum has no numerator
- * factorial to cancel the LCM denominator, which therefore survives at
- * Theta(j log j) bits; the 6j (z+1)! numerator makes every term integral
- * so its LCM is exactly 1.  The 9j exponent is O(j) values of k times
- * three Racah sums of O(j) terms on Theta(j)-bit accumulators; the three
- * big-by-big products per k are O(j^1.58) under Karatsuba and never
- * dominate.  Fano X delegates to the 9j pipeline and inherits its cost.
+ * In the 6j Racah sum the (s+1)! numerator makes every term integral so
+ * its LCM denominator is identically 1; in the 3j and Gaunt Racah sums
+ * the LCM divides (j1+j2-j3)!(j1-j2+j3)!(-j1+j2+j3)! so every scaled term
+ * is <= 2^(j1+j2+j3) (Theta(j) bits) and folding -2*lcm_exp into outer
+ * cancels all Theta(j log j) Stirling terms prior to bigint materialisation.
+ * The 9j exponent is O(j) values of k times three Racah sums of O(j) terms
+ * on Theta(j)-bit accumulators; the three big-by-big products per k are
+ * O(j^1.58) under Karatsuba and never dominate.  Fano X delegates to the
+ * 9j pipeline and inherits its cost.
  *
  * Practical performance horizons (order of magnitude, modern hardware):
  *
- *   3j             :  j ~ 1000 in ~0.1 ms;  j ~ 5000 in ~3 ms
- *   6j             :  j ~ 1000 in ~1 ms;    j ~ 5000 in ~15 ms
- *   9j / Fano X    :  j ~  100 in ~13 ms;   j ~ 1000 in ~10 s;
- *                     j ~ 5000 (the ceiling) in tens of minutes
+ *   3j             :  j ~ 1000 in ~0.15 ms; j ~ 4000 in ~1.7 ms
+ *   6j             :  j ~ 1000 in ~0.76 ms; j ~ 4000 in ~15 ms
+ *   9j / Fano X    :  j ~  100 in ~3 ms;    j ~ 1000 in ~1.5--2 s;
+ *                     j ~ 5000 (the ceiling) in a few minutes
  */
 
 /* PRIME_SIEVE_LIMIT, MAX_PRIME_COUNT, MAX_FACTORIAL_ARG.  All three are
  * computed from the single LIMIT knob in tools/gen_prime_table.py and
  * emitted into prime_table_macros.h.  Editing the macros here directly
  * would be overwritten on the next regeneration. */
+#include <stdint.h>
 #include "prime_table_macros.h"
+
+#if MAX_PRIME_COUNT <= 32767
+typedef short wignernj_pi_t;
+#else
+typedef int wignernj_pi_t;
+#endif
+
+#if MAX_FACTORIAL_ARG <= 65535
+typedef uint32_t wignernj_spf_pack_t;
+#define WIGNERNJ_SPF_SHIFT 16
+#define WIGNERNJ_SPF_MASK  ((wignernj_spf_pack_t)0xFFFFu)
+#else
+typedef uint64_t wignernj_spf_pack_t;
+#define WIGNERNJ_SPF_SHIFT 32
+#define WIGNERNJ_SPF_MASK  ((wignernj_spf_pack_t)0xFFFFFFFFULL)
+#endif
 
 /*
  * Cross-DLL export/import annotation for the data tables below.
@@ -117,15 +134,24 @@ extern WIGNERNJ_DATA const int g_primes[MAX_PRIME_COUNT];
 
 /*
  * g_pi_table[n] = pi(n) = number of primes <= n.  Valid for
- * 0 <= n <= PRIME_SIEVE_LIMIT.  Equal to the smallest i such that
- * g_primes[i] > n.  Used by pfrac_mul_factorial / pfrac_div_factorial
- * to size their per-call vector add over the cached prime
- * decomposition of n!, replacing the per-call binary search of
- * g_primes.  Also doubles as the lookup table for prime_index_of()
- * below, so that the library does not need to ship a separate
- * 40 kB g_prime_index table just for the prime-or-composite test.
+ * 0 <= n <= MAX_FACTORIAL_ARG.  Equal to the smallest i such that
+ * g_primes[i] > n (or g_nprimes when n >= PRIME_SIEVE_LIMIT).  Used by
+ * pfrac_mul_factorial / pfrac_div_factorial to size their per-call vector
+ * add over the cached prime decomposition of n!, replacing the per-call
+ * binary search of g_primes.  Also doubles as the lookup table for
+ * prime_index_of() below, so that the library does not need to ship a
+ * separate g_prime_index table just for the prime-or-composite test.
  */
-extern WIGNERNJ_DATA const short g_pi_table[PRIME_SIEVE_LIMIT + 1];
+extern WIGNERNJ_DATA const wignernj_pi_t g_pi_table[MAX_FACTORIAL_ARG + 1];
+
+/*
+ * g_spf_pack[n], for 2 <= n <= MAX_FACTORIAL_ARG, packs the prime index pi
+ * of the smallest prime factor p = g_primes[pi] of n in the low
+ * WIGNERNJ_SPF_SHIFT bits and the quotient (n / p) in the high
+ * WIGNERNJ_SPF_SHIFT bits.  Enables division-free O(omega(n)) factorisation
+ * of small integers in pfrac_mul_int, warmup, and Pass-1 recurrences.
+ */
+extern WIGNERNJ_DATA const wignernj_spf_pack_t g_spf_pack[MAX_FACTORIAL_ARG + 1];
 
 /*
  * Returns the index i such that g_primes[i] == p, or -1 when p is

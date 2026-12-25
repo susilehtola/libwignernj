@@ -47,9 +47,29 @@ void wignernj_exact_free(wignernj_exact_t *e)
 void wignernj_exact_mul_sqrt_int(wignernj_exact_t *e, int k)
 {
     int pi;
-    if (e->is_zero || k == 1) return;
-    for (pi = 0; pi < g_nprimes && g_primes[pi] <= k; pi++) {
+    if (e->is_zero || k <= 1) return;
+    if (k <= MAX_FACTORIAL_ARG) {
+        while (k > 1) {
+            wignernj_spf_pack_t pk = g_spf_pack[k];
+            int idx = (int)(pk & WIGNERNJ_SPF_MASK);
+            int p   = g_primes[idx];
+            int cnt = 1;
+            k = (int)(pk >> WIGNERNJ_SPF_SHIFT);
+            while (k > 1 && (int)(g_spf_pack[k] & WIGNERNJ_SPF_MASK) == idx) {
+                cnt++;
+                k = (int)(g_spf_pack[k] >> WIGNERNJ_SPF_SHIFT);
+            }
+            if (cnt / 2 > 0)
+                bigint_mul_prime_pow(&e->int_num,  (uint64_t)p, cnt / 2);
+            if (cnt & 1)
+                bigint_mul_prime_pow(&e->sqrt_num, (uint64_t)p, 1);
+        }
+        return;
+    }
+    for (pi = 0; pi < g_nprimes; pi++) {
+        long long p = g_primes[pi];
         int cnt = 0;
+        if (p * p > (long long)k) break;
         while (k % g_primes[pi] == 0) { cnt++; k /= g_primes[pi]; }
         if (cnt == 0) continue;
         if (cnt / 2 > 0)
@@ -57,6 +77,20 @@ void wignernj_exact_mul_sqrt_int(wignernj_exact_t *e, int k)
         if (cnt & 1)
             bigint_mul_prime_pow(&e->sqrt_num, (uint64_t)g_primes[pi], 1);
         if (k == 1) break;
+    }
+    if (k > 1) {
+        long long d = (PRIME_SIEVE_LIMIT | 1) + 2;
+        for (; d * d <= (long long)k; d += 2) {
+            int cnt = 0;
+            while (k % (int)d == 0) { cnt++; k /= (int)d; }
+            if (cnt == 0) continue;
+            if (cnt / 2 > 0)
+                bigint_mul_prime_pow(&e->int_num,  (uint64_t)d, cnt / 2);
+            if (cnt & 1)
+                bigint_mul_prime_pow(&e->sqrt_num, (uint64_t)d, 1);
+        }
+        if (k > 1)
+            bigint_mul_u64(&e->sqrt_num, &e->sqrt_num, (uint64_t)k);
     }
 }
 
