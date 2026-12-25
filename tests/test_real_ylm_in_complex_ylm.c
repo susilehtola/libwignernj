@@ -150,22 +150,12 @@ static void test_unitarity(int l)
  * sum has at most 2^3 = 8 nonvanishing summands. */
 static double gaunt_via_matrix(int l1, int m1, int l2, int m2, int l3, int m3)
 {
-    const int L = (l1 > l2 ? l1 : l2) > l3 ? (l1 > l2 ? l1 : l2) : l3;
-    const int dim = 2 * L + 1;
-    /* Allocate three matrices, one per row dimension; for simplicity reuse
-     * one square buffer at dimension L (call once and reindex per l_i).
-     * That over-allocates rows we don't use but keeps the test simple. */
-    double *Cmax = alloc_matrix(L);
-    /* But fills require the matrix to be sized to its own l; allocate one
-     * each and fill at the symbol's own l. */
     double *Cs[3];
     int     ls[3] = {l1, l2, l3};
-    int     ms[3] = {m1, m2, m3};
     for (int i = 0; i < 3; i++) {
         Cs[i] = alloc_matrix(ls[i]);
         CALL_FILL(ls[i], Cs[i]);
     }
-    free(Cmax);
 
     double acc_re = 0.0;
     for (int p1 = -l1; p1 <= l1; p1++) {
