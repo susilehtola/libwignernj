@@ -371,7 +371,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y gfortran
+          sudo apt-get install -y gfortran libmpfr-dev
 
       - name: Test downstream detection (shared, C + C++)
         run: tests/cmake_downstream/run.sh
@@ -392,6 +392,21 @@ jobs:
           cmake -S . -B build-nofc -DCMAKE_Fortran_COMPILER=NOTFOUND
           cmake --build build-nofc --parallel
           ctest --test-dir build-nofc --output-on-failure --parallel
+
+      # The parent project defines clashing options, cache entries, and
+      # targets.  The second build adds the tests, examples, and MPFR.
+      - name: Embedded with add_subdirectory()
+        run: |
+          cmake -S tests/cmake_embed -B build-embed
+          cmake --build build-embed --parallel
+          ctest --test-dir build-embed --output-on-failure
+          test ! -e build-embed/libwignernj/tests
+          cmake -S tests/cmake_embed -B build-embed-all \
+            -DWIGNERNJ_BUILD_TESTS=ON -DWIGNERNJ_BUILD_CXX_TESTS=ON \
+            -DWIGNERNJ_BUILD_EXAMPLES=ON -DWIGNERNJ_BUILD_MPFR=ON \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build build-embed-all --parallel
+          ctest --test-dir build-embed-all --output-on-failure --parallel
 
       # Split-output layout (NixOS, Guix): checks both the pkg-config files
       # and the exported CMake targets.

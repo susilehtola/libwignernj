@@ -14,6 +14,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory.  The installed CMake target and `libwignernj_f03.pc` follow
   it.  The default, `${CMAKE_INSTALL_INCLUDEDIR}/wignernj/fortran`, is
   unchanged.  Fedora carried this as a patch.
+- **`wignernj::wignernj` and `wignernj::wignernj_f03` when embedded.**
+  The target names that `find_package(wignernj)` provides now also exist
+  with `add_subdirectory()` and `FetchContent`.
+
+### Changed
+- **Tests and examples are off by default inside another project.**
+  `WIGNERNJ_BUILD_TESTS`, `WIGNERNJ_BUILD_CXX_TESTS`, and
+  `WIGNERNJ_BUILD_EXAMPLES` now default to `OFF` when libwignernj is
+  built through `add_subdirectory()` or `FetchContent`.  They stay `ON`
+  for a normal build.
+- **CMake names that could clash with a parent project are prefixed.**
+  The cached library lookups are now `WIGNERNJ_MPFR_LIB`,
+  `WIGNERNJ_GMP_LIB`, `WIGNERNJ_FLINT_LIB`, and the matching `_INC`
+  entries; build scripts that set the unprefixed names by hand need
+  updating.  Test and example targets are now `wignernj_test_*` and
+  `wignernj_example_*`; the program and ctest names are unchanged.
+
+### Fixed
+- **Embedding in a project that has its own `BUILD_TESTS` option.**  The
+  check for the pre-0.8.0 option names stopped CMake with an error when
+  the parent project defined `BUILD_TESTS`, `BUILD_PYTHON`, or similar.
+  It now applies only to top-level builds.
+- **Embedding no longer changes the parent project's build settings.**
+  An unset `CMAKE_BUILD_TYPE` was set to `Release` and an unset
+  `BUILD_SHARED_LIBS` to `ON` for the whole parent project.  Both are now
+  left alone, so an embedded libwignernj follows the parent: it is a
+  static and unoptimised library unless the parent says otherwise.
 
 ## [0.8.1] – 2026-12-25
 

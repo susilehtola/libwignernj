@@ -51,11 +51,11 @@ python -m pytest tests/python/
 
 | Option | Default | Description |
 |---|---|---|
-| `BUILD_SHARED_LIBS` | `ON` | Shared library (`.so` / `.dylib` / `.dll`) |
+| `BUILD_SHARED_LIBS` | `ON`; the parent's setting inside another project | Shared library (`.so` / `.dylib` / `.dll`) |
 | `WIGNERNJ_BUILD_FORTRAN` | `ON` | Fortran 90 interface (`libwignernj_f03`) |
-| `WIGNERNJ_BUILD_TESTS` | `ON` | C and Fortran test suite |
-| `WIGNERNJ_BUILD_CXX_TESTS` | `ON` | C++ header tests |
-| `WIGNERNJ_BUILD_EXAMPLES` | `ON` | Build and run the language-binding example programs as ctest tests |
+| `WIGNERNJ_BUILD_TESTS` | `ON`; `OFF` inside another project | C and Fortran test suite |
+| `WIGNERNJ_BUILD_CXX_TESTS` | `ON`; `OFF` inside another project | C++ header tests |
+| `WIGNERNJ_BUILD_EXAMPLES` | `ON`; `OFF` inside another project | Build and run the language-binding example programs as ctest tests |
 | `WIGNERNJ_BUILD_LTO` | `ON` | Link-time optimisation; auto-disabled if the toolchain does not support it (and on MSVC, where it conflicts with `WINDOWS_EXPORT_ALL_SYMBOLS`) |
 | `WIGNERNJ_BUILD_PYTHON` | `OFF` | CPython extension module (dynamically linked against `libwignernj`) |
 | `WIGNERNJ_BUILD_QUADMATH` | `OFF` | libquadmath / IEEE 754 binary128 (`__float128`) interface (requires GCC, Clang, or Intel ICC/ICX on Linux/macOS) |
@@ -70,6 +70,9 @@ python -m pytest tests/python/
 # pkg-config
 pkg-config --cflags --libs libwignernj
 
+# pkg-config, Fortran interface (also finds the .mod directory)
+pkg-config --cflags --libs libwignernj_f03
+
 # Manual
 -lwignernj -lm
 
@@ -80,8 +83,14 @@ pkg-config --cflags --libs libwignernj
 -lwignernj -lmpfr -lm
 
 # With Fortran interface
--lwignernj_f03 -lwignernj -lm
+-I<module directory> -lwignernj_f03 -lwignernj -lm
 ```
+
+From CMake, link `wignernj::wignernj`, or `wignernj::wignernj_f03` for
+Fortran.  The names are the same with `find_package(wignernj)`,
+`add_subdirectory()`, and `FetchContent`.  Inside another project,
+libwignernj uses that project's `CMAKE_BUILD_TYPE`; choose `Release` for
+full speed.
 
 ---
 

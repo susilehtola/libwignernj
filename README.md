@@ -53,11 +53,11 @@ CMake options:
 
 | Option | Default | Description |
 |---|---|---|
-| `BUILD_SHARED_LIBS` | `ON` | Shared library |
+| `BUILD_SHARED_LIBS` | `ON`; the parent's setting inside another project | Shared library |
 | `WIGNERNJ_BUILD_FORTRAN` | `ON` | Fortran interface |
-| `WIGNERNJ_BUILD_TESTS` | `ON` | C/Fortran test suite |
-| `WIGNERNJ_BUILD_CXX_TESTS` | `ON` | C++ header tests |
-| `WIGNERNJ_BUILD_EXAMPLES` | `ON` | Build and run the language-binding example programs as ctest tests |
+| `WIGNERNJ_BUILD_TESTS` | `ON`; `OFF` inside another project | C/Fortran test suite |
+| `WIGNERNJ_BUILD_CXX_TESTS` | `ON`; `OFF` inside another project | C++ header tests |
+| `WIGNERNJ_BUILD_EXAMPLES` | `ON`; `OFF` inside another project | Build and run the language-binding example programs as ctest tests |
 | `WIGNERNJ_BUILD_LTO` | `ON` | Link-time optimisation; auto-disabled if the toolchain does not support it (and on MSVC, where it conflicts with `WINDOWS_EXPORT_ALL_SYMBOLS`) |
 | `WIGNERNJ_BUILD_PYTHON` | `OFF` | Python extension (dynamically linked against `libwignernj`) |
 | `WIGNERNJ_BUILD_QUADMATH` | `OFF` | libquadmath / IEEE 754 binary128 (`__float128`) interface |

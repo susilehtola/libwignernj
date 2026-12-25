@@ -3,27 +3,40 @@
 cmake_minimum_required(VERSION 3.16)
 project(wignernj VERSION 0.8.1 LANGUAGES C)
 
+# False when built inside another project through add_subdirectory() or
+# FetchContent.  (PROJECT_IS_TOP_LEVEL needs CMake 3.21.)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(WIGNERNJ_TOP_LEVEL ON)
+else()
+    set(WIGNERNJ_TOP_LEVEL OFF)
+endif()
+
 # Default to an optimised build when the consumer hasn't picked a
 # CMAKE_BUILD_TYPE (e.g. plain `cmake -B build`).  libwignernj is
 # positioned as a high-performance math library, so the unconfigured
 # default should be Release rather than the empty (no-optimisation)
 # default of single-config generators like Make and Ninja.  Multi-
 # config generators (Visual Studio, Xcode) ignore this; they pick the
-# configuration at build time via --config.
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+# configuration at build time via --config.  Inside another project the
+# choice is the parent's, as the variable applies to all of its targets.
+if(WIGNERNJ_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING
         "Build type (Release|RelWithDebInfo|Debug|MinSizeRel)" FORCE)
 endif()
 
-option(BUILD_SHARED_LIBS  "Build shared library"         ON)
+# Global as well: inside another project, follow the parent's setting
+# (static if it has none, as is usual in CMake).
+if(WIGNERNJ_TOP_LEVEL)
+    option(BUILD_SHARED_LIBS  "Build shared library"         ON)
+endif()
 option(WIGNERNJ_BUILD_FORTRAN      "Build Fortran interface"      ON)
 option(WIGNERNJ_BUILD_PYTHON       "Build Python extension"       OFF)
 option(WIGNERNJ_BUILD_MPFR         "Build MPFR arbitrary-precision interface" OFF)
 option(WIGNERNJ_BUILD_QUADMATH     "Build libquadmath / __float128 interface"  OFF)
 option(WIGNERNJ_BUILD_FLINT        "Use FLINT/GMP/MPFR for the bigint backend"  OFF)
-option(WIGNERNJ_BUILD_TESTS        "Build test suite"             ON)
-option(WIGNERNJ_BUILD_EXAMPLES     "Build language-binding examples" ON)
-option(WIGNERNJ_BUILD_CXX_TESTS    "Build C++ header tests"      ON)
+option(WIGNERNJ_BUILD_TESTS        "Build test suite"             ${WIGNERNJ_TOP_LEVEL})
+option(WIGNERNJ_BUILD_EXAMPLES     "Build language-binding examples" ${WIGNERNJ_TOP_LEVEL})
+option(WIGNERNJ_BUILD_CXX_TESTS    "Build C++ header tests"      ${WIGNERNJ_TOP_LEVEL})
 option(WIGNERNJ_BUILD_LTO          "Enable link-time optimisation (LTO/IPO)"  ON)
 option(WIGNERNJ_BUILD_COVERAGE     "Build with --coverage instrumentation (gcc/clang)" OFF)
 
@@ -36,11 +49,13 @@ option(WIGNERNJ_BUILD_COVERAGE     "Build with --coverage instrumentation (gcc/c
 # get a default-configured build with no warning.  We catch each legacy
 # name and fatal-error with a pointer to the new spelling.  BUILD_SHARED_LIBS
 # is the standard CMake builtin and intentionally kept unprefixed.
+# Skipped inside another project, where BUILD_TESTS and the like are
+# most likely that project's own options.
 set(_wignernj_legacy_options
     BUILD_FORTRAN BUILD_PYTHON BUILD_MPFR BUILD_QUADMATH BUILD_FLINT
     BUILD_TESTS BUILD_EXAMPLES BUILD_CXX_TESTS BUILD_LTO BUILD_COVERAGE)
 foreach(_legacy_opt IN LISTS _wignernj_legacy_options)
-    if(DEFINED ${_legacy_opt})
+    if(WIGNERNJ_TOP_LEVEL AND DEFINED ${_legacy_opt})
         message(FATAL_ERROR
             "${_legacy_opt} was renamed to WIGNERNJ_${_legacy_opt} in "
             "libwignernj 0.8.0 to avoid colliding with downstream "
@@ -170,6 +185,8 @@ set(LIB_SOURCES
 )
 
 add_library(wignernj ${LIB_SOURCES})
+# Same name as find_package(wignernj) provides.
+add_library(wignernj::wignernj ALIAS wignernj)
 set_target_properties(wignernj PROPERTIES
     C_STANDARD 99
     C_STANDARD_REQUIRED ON
@@ -310,23 +327,23 @@ if(WIGNERNJ_BUILD_MPFR)
         # absolute paths in *_LINK_LIBRARIES keeps the exported interface
         # self-contained: downstream consumers do not need to re-find
         # pkg-config.
-        pkg_check_modules(MPFR REQUIRED mpfr)
-        pkg_check_modules(GMP            gmp)
-        target_include_directories(wignernj PUBLIC ${MPFR_INCLUDE_DIRS})
-        target_link_libraries     (wignernj PUBLIC ${MPFR_LINK_LIBRARIES})
-        if(GMP_FOUND)
-            target_include_directories(wignernj PUBLIC ${GMP_INCLUDE_DIRS})
-            target_link_libraries     (wignernj PUBLIC ${GMP_LINK_LIBRARIES})
+        pkg_check_modules(WIGNERNJ_MPFR REQUIRED mpfr)
+        pkg_check_modules(WIGNERNJ_GMP            gmp)
+        target_include_directories(wignernj PUBLIC ${WIGNERNJ_MPFR_INCLUDE_DIRS})
+        target_link_libraries     (wignernj PUBLIC ${WIGNERNJ_MPFR_LINK_LIBRARIES})
+        if(WIGNERNJ_GMP_FOUND)
+            target_include_directories(wignernj PUBLIC ${WIGNERNJ_GMP_INCLUDE_DIRS})
+            target_link_libraries     (wignernj PUBLIC ${WIGNERNJ_GMP_LINK_LIBRARIES})
         endif()
     else()
-        find_library(MPFR_LIB NAMES mpfr REQUIRED)
-        find_path   (MPFR_INC mpfr.h     REQUIRED)
-        find_path   (GMP_INC  gmp.h)
-        target_include_directories(wignernj PUBLIC ${MPFR_INC})
-        if(GMP_INC)
-            target_include_directories(wignernj PUBLIC ${GMP_INC})
+        find_library(WIGNERNJ_MPFR_LIB NAMES mpfr REQUIRED)
+        find_path   (WIGNERNJ_MPFR_INC mpfr.h     REQUIRED)
+        find_path   (WIGNERNJ_GMP_INC  gmp.h)
+        target_include_directories(wignernj PUBLIC ${WIGNERNJ_MPFR_INC})
+        if(WIGNERNJ_GMP_INC)
+            target_include_directories(wignernj PUBLIC ${WIGNERNJ_GMP_INC})
         endif()
-        target_link_libraries     (wignernj PUBLIC ${MPFR_LIB})
+        target_link_libraries     (wignernj PUBLIC ${WIGNERNJ_MPFR_LIB})
     endif()
     target_compile_definitions(wignernj PUBLIC WIGNERNJ_HAVE_MPFR)
     install(FILES include/wignernj_mpfr.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -344,16 +361,16 @@ endif()
 # (notably Ubuntu's libflint-dev), so the explicit search is more robust
 # than pkg_check_modules.
 if(WIGNERNJ_BUILD_FLINT)
-    find_library(FLINT_LIB NAMES flint REQUIRED)
-    find_path   (FLINT_INC flint/fmpz.h REQUIRED)
-    find_library(MPFR_LIB  NAMES mpfr REQUIRED)
-    find_path   (MPFR_INC  mpfr.h REQUIRED)
-    find_library(GMP_LIB   NAMES gmp REQUIRED)
-    find_path   (GMP_INC   gmp.h REQUIRED)
+    find_library(WIGNERNJ_FLINT_LIB NAMES flint REQUIRED)
+    find_path   (WIGNERNJ_FLINT_INC flint/fmpz.h REQUIRED)
+    find_library(WIGNERNJ_MPFR_LIB  NAMES mpfr REQUIRED)
+    find_path   (WIGNERNJ_MPFR_INC  mpfr.h REQUIRED)
+    find_library(WIGNERNJ_GMP_LIB   NAMES gmp REQUIRED)
+    find_path   (WIGNERNJ_GMP_INC   gmp.h REQUIRED)
     target_include_directories(wignernj PRIVATE
-        ${FLINT_INC} ${MPFR_INC} ${GMP_INC})
+        ${WIGNERNJ_FLINT_INC} ${WIGNERNJ_MPFR_INC} ${WIGNERNJ_GMP_INC})
     target_link_libraries(wignernj PRIVATE
-        ${FLINT_LIB} ${MPFR_LIB} ${GMP_LIB})
+        ${WIGNERNJ_FLINT_LIB} ${WIGNERNJ_MPFR_LIB} ${WIGNERNJ_GMP_LIB})
     target_compile_definitions(wignernj PRIVATE WIGNERNJ_USE_FLINT)
 endif()
 
@@ -365,6 +382,7 @@ if(WIGNERNJ_BUILD_FORTRAN)
     if(CMAKE_Fortran_COMPILER)
         enable_language(Fortran)
         add_library(wignernj_f03 src/fortran/wignernj_f90.F90)
+        add_library(wignernj::wignernj_f03 ALIAS wignernj_f03)
         target_link_libraries(wignernj_f03 PUBLIC wignernj)
         # Forward the quadmath gate to the Fortran preprocessor so the
         # corresponding interface block and convenience wrappers compile
