@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Susi Lehtola
 cmake_minimum_required(VERSION 3.16)
-project(wignernj VERSION 0.8.1 LANGUAGES C)
+project(wignernj VERSION 0.9.0 LANGUAGES C)
 
 # False when built inside another project through add_subdirectory() or
 # FetchContent.  (PROJECT_IS_TOP_LEVEL needs CMake 3.21.)
