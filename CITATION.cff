@@ -17,8 +17,8 @@ authors:
     family-names: Lehtola
     orcid: "https://orcid.org/0000-0001-6296-8103"
     email: susi.lehtola@gmail.com
-version: 0.8.0
-date-released: "2026-06-29"
+version: 0.8.1
+date-released: "2026-12-25"
 license: BSD-3-Clause
 repository-code: "https://github.com/susilehtola/libwignernj"
 url: "https://github.com/susilehtola/libwignernj"
