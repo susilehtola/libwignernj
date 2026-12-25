@@ -96,10 +96,12 @@ inline void real_ylm_in_complex_ylm(int l, wignernj_cfloat128_t *C_out)
 // share.
 inline std::vector<wignernj_cfloat128_t> real_ylm_in_complex_ylm_q(int l)
 {
-    if (l < 0)
+    if (l < 0 || l > (INT_MAX - 1) / 2)
         throw std::invalid_argument(
-            "wignernj::real_ylm_in_complex_ylm_q: l must be >= 0");
+            "wignernj::real_ylm_in_complex_ylm_q: l out of valid range");
     const std::size_t dim = static_cast<std::size_t>(2 * l + 1);
+    if (dim > static_cast<std::size_t>(-1) / sizeof(wignernj_cfloat128_t) / dim)
+        throw std::bad_alloc();
     std::vector<wignernj_cfloat128_t> C(dim * dim);
     ::wignernj_real_ylm_in_complex_ylm_q(l, C.data());
     return C;

@@ -8,10 +8,14 @@
 #  include "../include/wignernj_quadmath.hpp"
 #  include <quadmath.h>
 #endif
+#ifdef WIGNERNJ_HAVE_MPFR
+#  include "../include/wignernj_mpfr.h"
+#endif
 #include <cfloat>
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -151,9 +155,27 @@ int main(void)
     CHECK_ABS(wignernj::symbol6j<double>(0,0,2, 0,0,2), 0.0, 1e-15);
     CHECK_ABS(wignernj::symbol9j<double>(0,0,2, 0,0,2, 0,0,2), 0.0, 1e-14);
 
-    /* ── exception for non-half-integer real arg ──────────────────────── */
+    /* ── exception for non-half-integer / non-finite / out-of-range arg ─ */
     CHECK_THROWS(wignernj::symbol3j(0.3, 1.0, 1.0, 0.0, 0.0, 0.0));
     CHECK_THROWS(wignernj::cg(0.5, 0.3, 0.5, 0.5, 1.0, 1.0));
+    CHECK_THROWS(wignernj::symbol3j(std::numeric_limits<double>::quiet_NaN(),
+                                    1.0, 1.0, 0.0, 0.0, 0.0));
+    CHECK_THROWS(wignernj::symbol3j(std::numeric_limits<double>::infinity(),
+                                    1.0, 1.0, 0.0, 0.0, 0.0));
+    CHECK_THROWS(wignernj::symbol3j(-std::numeric_limits<double>::infinity(),
+                                    1.0, 1.0, 0.0, 0.0, 0.0));
+    CHECK_THROWS(wignernj::symbol3j(1.0e20, 1.0e20, 0.0, 0.0, 0.0, 0.0));
+
+#ifdef WIGNERNJ_HAVE_MPFR
+    /* Verify extern "C" linkage of wignernj_mpfr.h when included from C++. */
+    {
+        mpfr_t rop;
+        mpfr_init2(rop, 128);
+        wigner3j_mpfr(rop, 2, 2, 0, 0, 0, 0, MPFR_RNDN);
+        CHECK_NEAR(mpfr_get_d(rop, MPFR_RNDN), -1.0 / sqrt(3.0), 2e-15);
+        mpfr_clear(rop);
+    }
+#endif
 
     /* ── long double symbol9j ─────────────────────────────────────────── */
     CHECK_NEAR(wignernj::symbol9j<long double>(1,1,2, 1,1,0, 2,2,2),

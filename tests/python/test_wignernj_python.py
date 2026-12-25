@@ -344,3 +344,80 @@ class TestRealYlmInComplexYlm:
     def test_negative_l_raises(self):
         with pytest.raises(ValueError):
             real_ylm_in_complex_ylm(-1)
+
+
+# ── input validation & binding regressions ──────────────────────────────────
+
+class TestInputValidationRegressions:
+    def test_bool_rejected(self):
+        with pytest.raises(TypeError):
+            wigner3j(True, 1, 0, 0, 0, 0)
+        with pytest.raises(TypeError):
+            wigner6j(False, 0, 0, 0, 0, 0)
+        with pytest.raises(TypeError):
+            real_ylm_in_complex_ylm(True)
+
+    def test_nan_and_inf_rejected(self):
+        for bad in (float('nan'), float('inf'), float('-inf')):
+            with pytest.raises(ValueError):
+                wigner3j(bad, 1, 1, 0, 0, 0)
+            with pytest.raises(ValueError):
+                wigner6j(bad, 1, 1, 1, 1, 1)
+
+    def test_large_int_overflow_raises(self):
+        # Regression: 2**31 previously wrapped silently to 0 via 32-bit int cast
+        from fractions import Fraction
+        for big in (2**31, -2**31, 2**40, Fraction(2**40, 1), Fraction(2**40 + 1, 2)):
+            with pytest.raises(OverflowError):
+                wigner3j(big, 0, 0, 0, 0, 0)
+        # Regression: the byte count 2*dim*dim*sizeof(double) wrapped modulo
+        # 2^64 for l >= 2^29; at l = 2^29 it wrapped to ~32 GiB, which is far
+        # too small but can be allocated.
+        for l in (2**29, 1073741823):
+            with pytest.raises(MemoryError):
+                real_ylm_in_complex_ylm(l)
+        with pytest.raises(OverflowError):
+            real_ylm_in_complex_ylm(2**31)
+
+    def test_index_integers_accepted(self):
+        # Integer scalars that implement __index__ without subclassing int
+        # (numpy.int64 and friends) are valid arguments.
+        from fractions import Fraction
+
+        class Index:
+            def __init__(self, v):
+                self.v = v
+
+            def __index__(self):
+                return self.v
+
+        one, zero = Index(1), Index(0)
+        assert (wigner3j(one, one, zero, zero, zero, zero)
+                == wigner3j(1, 1, 0, 0, 0, 0))
+        with pytest.raises(OverflowError):
+            wigner3j(Index(2**31), 0, 0, 0, 0, 0)
+        np = pytest.importorskip("numpy")
+        for t in (np.int32, np.int64):
+            assert (wigner3j(t(1), t(1), t(0), t(0), t(0), t(0))
+                    == wigner3j(1, 1, 0, 0, 0, 0))
+            half = Fraction(t(1), t(2))
+            assert (wigner3j(half, half, 1, half, -half, 0)
+                    == wigner3j(0.5, 0.5, 1, 0.5, -0.5, 0))
+        with pytest.raises(TypeError):
+            wigner3j(np.bool_(True), 1, 0, 0, 0, 0)
+
+    def test_gaunt_half_integer_zero(self):
+        assert gaunt(0.5, 0.5, 0.5, -0.5, 0, 0) == 0.0
+        assert gaunt(1, 0.5, 1, -0.5, 2, 0) == 0.0
+
+    def test_precision_float_all_symbols(self):
+        assert near(wigner6j(1, 1, 1, 1, 1, 1, precision='float'), 1.0 / 6.0, rtol=1e-6)
+        assert near(wigner9j(0.5, 0.5, 1, 0.5, 0.5, 0, 1, 1, 1, precision='float'),
+                    math.sqrt(6.0) / 18.0, rtol=2e-6)
+        assert near(clebsch_gordan(0.5, 0.5, 0.5, -0.5, 1, 0, precision='float'),
+                    1.0 / math.sqrt(2.0), rtol=1e-6)
+        assert near(racah_w(1, 1, 1, 1, 1, 1, precision='float'), 1.0 / 6.0, rtol=1e-6)
+        assert near(fano_x(1, 1, 1, 1, 1, 1, 1, 1, 1, precision='float'),
+                    9.0 * wigner9j(1, 1, 1, 1, 1, 1, 1, 1, 1), rtol=2e-6)
+        assert near(gaunt(1, 0, 1, 0, 2, 0, precision='float'),
+                    1.0 / math.sqrt(5.0 * math.pi), rtol=1e-6)

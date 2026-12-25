@@ -16,6 +16,7 @@
  */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include <limits.h>
 #include <math.h>
 #include "wignernj.h"
 
@@ -27,41 +28,115 @@
  */
 static int parse_half_int(PyObject *obj, int *out, const char *name)
 {
-    if (PyLong_Check(obj)) {
-        long v = PyLong_AsLong(obj);
+    if (PyBool_Check(obj)) {
+        PyErr_Format(PyExc_TypeError,
+            "wigner: '%s' must be int, float, or Fraction, not bool", name);
+        return -1;
+    }
+    /* Anything implementing __index__: int, and integer scalars from other
+     * libraries such as numpy.int64, which is not a PyLong subclass. */
+    if (PyIndex_Check(obj)) {
+        long long v;
+        PyObject *idx = PyNumber_Index(obj);
+        if (!idx) {
+            if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+                PyErr_Clear();
+                PyErr_Format(PyExc_TypeError,
+                    "wigner: '%s' must be int, float, or Fraction", name);
+            }
+            return -1;
+        }
+        v = PyLong_AsLongLong(idx);
+        Py_DECREF(idx);
         if (v == -1 && PyErr_Occurred()) return -1;
+        if (v < (long long)(INT_MIN / 2) || v > (long long)(INT_MAX / 2)) {
+            PyErr_Format(PyExc_OverflowError,
+                "wigner: '%s' is out of range", name);
+            return -1;
+        }
         *out = (int)(2 * v);
         return 0;
     }
     if (PyFloat_Check(obj)) {
         double v = PyFloat_AsDouble(obj);
-        int tv = (v >= 0) ? (int)(2.0*v + 0.5) : -(int)(-2.0*v + 0.5);
-        if (fabs(2.0*v - tv) > 1e-9) {
+        double scaled, rounded;
+        if (v == -1.0 && PyErr_Occurred()) return -1;
+        if (!isfinite(v)) {
+            PyErr_Format(PyExc_ValueError,
+                "wigner: '%s' must be finite", name);
+            return -1;
+        }
+        scaled  = 2.0 * v;
+        rounded = floor(scaled + 0.5);
+        if (fabs(scaled - rounded) > 1e-9) {
             PyErr_Format(PyExc_ValueError,
                 "wigner: '%s' is not a half-integer", name);
             return -1;
         }
-        *out = tv;
+        if (rounded < (double)INT_MIN || rounded > (double)INT_MAX) {
+            PyErr_Format(PyExc_OverflowError,
+                "wigner: '%s' is out of range", name);
+            return -1;
+        }
+        *out = (int)rounded;
         return 0;
     }
     /* Try fractions.Fraction: access .numerator and .denominator */
     {
         PyObject *num_obj = PyObject_GetAttrString(obj, "numerator");
-        PyObject *den_obj = PyObject_GetAttrString(obj, "denominator");
-        if (!num_obj || !den_obj) {
-            Py_XDECREF(num_obj); Py_XDECREF(den_obj);
+        if (!num_obj) {
+            PyErr_Clear();
             PyErr_Format(PyExc_TypeError,
                 "wigner: '%s' must be int, float, or Fraction", name);
             return -1;
         }
-        long num = PyLong_AsLong(num_obj);
-        long den = PyLong_AsLong(den_obj);
-        Py_DECREF(num_obj); Py_DECREF(den_obj);
-        if ((num == -1 || den == -1) && PyErr_Occurred()) return -1;
-        if (den == 1) { *out = (int)(2 * num); return 0; }
-        if (den == 2) { *out = (int)num; return 0; }
+        PyObject *den_obj = PyObject_GetAttrString(obj, "denominator");
+        if (!den_obj) {
+            Py_DECREF(num_obj);
+            PyErr_Clear();
+            PyErr_Format(PyExc_TypeError,
+                "wigner: '%s' must be int, float, or Fraction", name);
+            return -1;
+        }
+        if (PyBool_Check(num_obj) || PyBool_Check(den_obj) ||
+            !PyIndex_Check(num_obj) || !PyIndex_Check(den_obj)) {
+            Py_DECREF(num_obj);
+            Py_DECREF(den_obj);
+            PyErr_Format(PyExc_TypeError,
+                "wigner: '%s' must be int, float, or Fraction", name);
+            return -1;
+        }
+        long long num = PyLong_AsLongLong(num_obj);
+        if (num == -1 && PyErr_Occurred()) {
+            Py_DECREF(num_obj);
+            Py_DECREF(den_obj);
+            return -1;
+        }
+        long long den = PyLong_AsLongLong(den_obj);
+        Py_DECREF(num_obj);
+        Py_DECREF(den_obj);
+        if (den == -1 && PyErr_Occurred()) return -1;
+        if (den == 1) {
+            if (num < (long long)(INT_MIN / 2) ||
+                num > (long long)(INT_MAX / 2)) {
+                PyErr_Format(PyExc_OverflowError,
+                    "wigner: '%s' is out of range", name);
+                return -1;
+            }
+            *out = (int)(2 * num);
+            return 0;
+        }
+        if (den == 2) {
+            if (num < (long long)INT_MIN || num > (long long)INT_MAX) {
+                PyErr_Format(PyExc_OverflowError,
+                    "wigner: '%s' is out of range", name);
+                return -1;
+            }
+            *out = (int)num;
+            return 0;
+        }
         PyErr_Format(PyExc_ValueError,
-            "wigner: '%s' = %ld/%ld is not a half-integer", name, num, den);
+            "wigner: '%s' = %lld/%lld is not a half-integer", name, num, den);
         return -1;
     }
 }
@@ -90,15 +165,6 @@ static Precision parse_precision(PyObject *prec_obj)
     PyErr_SetString(PyExc_ValueError,
         "wigner: precision must be 'float' or 'double'");
     return (Precision)-1;
-}
-
-static PyObject *make_result(double val, Precision prec)
-{
-    switch (prec) {
-    case PREC_FLOAT:  return PyFloat_FromDouble((double)(float)val);
-    case PREC_DOUBLE: return PyFloat_FromDouble(val);
-    }
-    return PyFloat_FromDouble(val);
 }
 
 /* ── wigner3j ──────────────────────────────────────────────────────────── */
@@ -177,7 +243,9 @@ static PyObject *py_wigner3j(PyObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(wigner3j(tj1,tj2,tj3,tm1,tm2,tm3), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble((double)wigner3j_f(tj1,tj2,tj3,tm1,tm2,tm3));
+    return PyFloat_FromDouble(wigner3j(tj1,tj2,tj3,tm1,tm2,tm3));
 }
 
 /* ── wigner6j ──────────────────────────────────────────────────────────── */
@@ -232,7 +300,9 @@ static PyObject *py_wigner6j(PyObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(wigner6j(tj1,tj2,tj3,tj4,tj5,tj6), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble((double)wigner6j_f(tj1,tj2,tj3,tj4,tj5,tj6));
+    return PyFloat_FromDouble(wigner6j(tj1,tj2,tj3,tj4,tj5,tj6));
 }
 
 /* ── wigner9j ──────────────────────────────────────────────────────────── */
@@ -291,8 +361,11 @@ static PyObject *py_wigner9j(PyObject *self, PyObject *args, PyObject *kwargs)
         if (parse_half_int(o[i], &t[i], names[i])) return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(
-        wigner9j(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble(
+            (double)wigner9j_f(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]));
+    return PyFloat_FromDouble(
+        wigner9j(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]));
 }
 
 /* ── clebsch_gordan ────────────────────────────────────────────────────── */
@@ -354,7 +427,10 @@ static PyObject *py_clebsch_gordan(PyObject *self, PyObject *args,
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(clebsch_gordan(tj1,tm1,tj2,tm2,tJ,tM), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble(
+            (double)clebsch_gordan_f(tj1,tm1,tj2,tm2,tJ,tM));
+    return PyFloat_FromDouble(clebsch_gordan(tj1,tm1,tj2,tm2,tJ,tM));
 }
 
 /* ── racah_w ───────────────────────────────────────────────────────────── */
@@ -406,7 +482,10 @@ static PyObject *py_racah_w(PyObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(racah_w(tj1,tj2,tJ,tj3,tj12,tj23), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble(
+            (double)racah_w_f(tj1,tj2,tJ,tj3,tj12,tj23));
+    return PyFloat_FromDouble(racah_w(tj1,tj2,tJ,tj3,tj12,tj23));
 }
 
 /* ── fano_x ────────────────────────────────────────────────────────────── */
@@ -466,8 +545,11 @@ static PyObject *py_fano_x(PyObject *self, PyObject *args, PyObject *kwargs)
         if (parse_half_int(o[i], &t[i], names[i])) return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(
-        fano_x(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble(
+            (double)fano_x_f(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]));
+    return PyFloat_FromDouble(
+        fano_x(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8]));
 }
 
 /* ── gaunt ─────────────────────────────────────────────────────────────── */
@@ -536,7 +618,9 @@ static PyObject *py_gaunt(PyObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(gaunt(tl1,tm1,tl2,tm2,tl3,tm3), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble((double)gaunt_f(tl1,tm1,tl2,tm2,tl3,tm3));
+    return PyFloat_FromDouble(gaunt(tl1,tm1,tl2,tm2,tl3,tm3));
 }
 
 /* ── gaunt_real ────────────────────────────────────────────────────────── */
@@ -604,7 +688,10 @@ static PyObject *py_gaunt_real(PyObject *self, PyObject *args, PyObject *kwargs)
         return NULL;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
-    return make_result(gaunt_real(tl1,tm1,tl2,tm2,tl3,tm3), prec);
+    if (prec == PREC_FLOAT)
+        return PyFloat_FromDouble(
+            (double)gaunt_real_f(tl1,tm1,tl2,tm2,tl3,tm3));
+    return PyFloat_FromDouble(gaunt_real(tl1,tm1,tl2,tm2,tl3,tm3));
 }
 
 /* ── real_ylm_in_complex_ylm ─────────────────────────────────────────────────── */
@@ -673,23 +760,47 @@ static PyObject *py_real_ylm_in_complex_ylm(PyObject *self, PyObject *args,
                                        PyObject *kwargs)
 {
     static char *kwlist[] = {"l", "precision", NULL};
-    int l;
+    PyObject *l_obj = NULL;
+    PyObject *idx_obj = NULL;
     PyObject *prec_obj = NULL;
+    long l_long;
+    int overflow = 0;
+    int l;
     Precision prec;
     (void)self;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "i|O", kwlist,
-                                     &l, &prec_obj))
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O", kwlist,
+                                     &l_obj, &prec_obj))
         return NULL;
-    if (l < 0) {
+    if (PyBool_Check(l_obj) || !PyIndex_Check(l_obj)) {
+        PyErr_SetString(PyExc_TypeError,
+            "wigner: real_ylm_in_complex_ylm: l must be an integer");
+        return NULL;
+    }
+    idx_obj = PyNumber_Index(l_obj);
+    if (!idx_obj) return NULL;
+    l_long = PyLong_AsLongAndOverflow(idx_obj, &overflow);
+    Py_DECREF(idx_obj);
+    if (PyErr_Occurred()) return NULL;
+    if (overflow < 0 || (overflow == 0 && l_long < 0)) {
         PyErr_SetString(PyExc_ValueError,
             "wigner: real_ylm_in_complex_ylm: l must be non-negative");
         return NULL;
     }
+    if (overflow > 0 || l_long > (long)((INT_MAX - 1) / 2)) {
+        PyErr_SetString(PyExc_OverflowError,
+            "wigner: real_ylm_in_complex_ylm: l is too large");
+        return NULL;
+    }
+    l = (int)l_long;
     prec = parse_precision(prec_obj);
     if ((int)prec < 0) return NULL;
 
     const int dim = 2 * l + 1;
-    const size_t nflat = (size_t)dim * (size_t)dim;
+    const size_t udim = (size_t)dim;
+    const size_t elem_bytes = (prec == PREC_FLOAT) ? sizeof(float) : sizeof(double);
+    if (udim > (size_t)PY_SSIZE_T_MAX / (2u * elem_bytes) / udim)
+        return PyErr_NoMemory();
+    const size_t nflat = udim * udim;
     double *buf_d = NULL;
     float  *buf_f = NULL;
 
