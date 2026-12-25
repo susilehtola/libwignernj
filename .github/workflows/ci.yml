@@ -393,16 +393,26 @@ jobs:
           cmake --build build-nofc --parallel
           ctest --test-dir build-nofc --output-on-failure --parallel
 
-      - name: pkg-config files with absolute install directories
+      # Split-output layout (NixOS, Guix): checks both the pkg-config files
+      # and the exported CMake targets.
+      - name: Absolute install directories
         run: |
+          export W="$RUNNER_TEMP/split"
           cmake -S . -B build-abs \
-            -DCMAKE_INSTALL_PREFIX=/opt/w \
-            -DCMAKE_INSTALL_LIBDIR=/opt/w-lib/lib \
-            -DCMAKE_INSTALL_INCLUDEDIR=/opt/w-dev/include
+            -DCMAKE_INSTALL_PREFIX="$W/out" \
+            -DCMAKE_INSTALL_LIBDIR="$W/lib-out/lib" \
+            -DCMAKE_INSTALL_INCLUDEDIR="$W/dev-out/include" \
+            -DWIGNERNJ_BUILD_TESTS=OFF -DWIGNERNJ_BUILD_EXAMPLES=OFF
+          cmake --build build-abs --parallel
+          cmake --install build-abs
           for pc in libwignernj libwignernj_f03; do
-            grep -qx 'libdir=/opt/w-lib/lib' build-abs/$pc.pc
-            grep -qx 'includedir=/opt/w-dev/include' build-abs/$pc.pc
+            grep -qx "libdir=$W/lib-out/lib" "$W/lib-out/lib/pkgconfig/$pc.pc"
+            grep -qx "includedir=$W/dev-out/include" "$W/lib-out/lib/pkgconfig/$pc.pc"
           done
+          cmake -S tests/cmake_downstream -B build-abs-down \
+            -Dwignernj_DIR="$W/lib-out/lib/cmake/wignernj" -DWITH_FORTRAN=ON
+          cmake --build build-abs-down --parallel
+          ctest --test-dir build-abs-down --output-on-failure
 
   # ── Address and undefined-behaviour sanitizers ────────────────────────────
   sanitize:
